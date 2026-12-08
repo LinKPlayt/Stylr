@@ -2,8 +2,10 @@
 // beat (the preview hosts don't allow cross-origin reads). Only Apple's and Deezer's preview
 // hosts are fetched: this is not an open proxy.
 import { guardRequest, json } from '../../../lib/ai.js';
+import { audiusId, audiusStream } from '../../../lib/audius.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_FULL_BYTES = 25 * 1024 * 1024; // a full song (Audius): up to ~10 minutes
 const HOSTS = [/(^|\.)itunes\.apple\.com$/, /(^|\.)mzstatic\.com$/, /(^|\.)dzcdn\.net$/, /(^|\.)deezer\.com$/];
 
 export function allowedPreview(src) {
@@ -47,6 +49,8 @@ export async function onRequestGet({ request }) {
   if (blocked) return blocked;
   const params = new URL(request.url).searchParams;
   const id = params.get('id') ?? '';
+  const full = audiusId(id);
+  if (full) return fullSong(request, full);
   let url = allowedPreview(params.get('src') ?? '');
   const isDeezer = /^dz-\d+$/.test(id);
   if (!url && !isDeezer) return json({ error: 'That song can’t be loaded.' }, 400);
@@ -67,6 +71,22 @@ export async function onRequestGet({ request }) {
   const body = await upstream.arrayBuffer();
   if (body.byteLength > MAX_BYTES) return json({ error: 'That preview is too big.' }, 502);
   return rangeResponse(request, body, type || 'audio/mp4');
+}
+
+/** A full-length Audius song, by track id (we build the URL: the client can't pick a host). */
+async function fullSong(request, trackId) {
+  let upstream;
+  try {
+    upstream = await audiusStream(trackId);
+  } catch {
+    return json({ error: 'Couldn’t load that song right now. Try again, or pick another.' }, 502);
+  }
+  const type = upstream.headers.get('content-type') ?? '';
+  if (!/^audio\/|^application\/octet-stream/.test(type)) return json({ error: 'That song isn’t audio.' }, 502);
+  if (Number(upstream.headers.get('content-length') ?? 0) > MAX_FULL_BYTES) return json({ error: 'That song is too long to use.' }, 502);
+  const body = await upstream.arrayBuffer();
+  if (body.byteLength > MAX_FULL_BYTES) return json({ error: 'That song is too long to use.' }, 502);
+  return rangeResponse(request, body, type || 'audio/mpeg');
 }
 
 /** Safari plays media only from servers that answer byte-range requests. */

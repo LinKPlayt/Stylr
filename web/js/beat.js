@@ -100,17 +100,20 @@ export function bestStart(analysis, length) {
 }
 
 export function analyzeBeats(samples, sampleRate, options = {}) {
-  const o = { frameSize: 512, hopSize: 256, minBPM: 60, maxBPM: 200, preferredBPM: 120, tightness: 100, ...options };
+  const o = { frameSize: 512, hopSize: 256, minBPM: 60, maxBPM: 200, preferredBPM: 120, fastBPM: 180, tightness: 100, refine: true, ...options };
   const duration = samples.length / sampleRate;
   const fps = sampleRate / o.hopSize;
   const features = computeFeatures(samples, sampleRate, o);
-  const period = features.onset.length > fps * 2 ? estimatePeriod(features.onset, fps, o) : null;
+  const period = features.onset.length > fps * 2 ? estimatePeriod(features.onset, fps, o, features.lowOnset) : null;
   if (!period) return gridAnalysis(o.preferredBPM, duration);
   const frames = trackBeats(features.onset, period, o.tightness);
   if (frames.length < 2) return gridAnalysis(o.preferredBPM, duration);
   return {
     bpm: (60 * fps) / period,
-    beatTimes: frames.map((f) => (f * o.hopSize + o.frameSize / 2) / sampleRate),
+    beatTimes: (() => {
+      const coarse = frames.map((f) => (f * o.hopSize + o.frameSize / 2) / sampleRate);
+      return o.refine ? refineBeats(samples, sampleRate, coarse) : coarse;
+    })(),
     downbeatPhase: downbeatPhase(frames, features.lowOnset),
     beatStrengths: beatStrengths(frames, features.rms, period),
     duration,
@@ -182,7 +185,7 @@ function normalize(x) {
 }
 
 /** Beat period in frames (fractional). */
-function estimatePeriod(onset, fps, o) {
+function estimatePeriod(onset, fps, o, lowOnset = null) {
   const minLag = Math.max(2, Math.floor((60 * fps) / o.maxBPM));
   const maxLag = Math.min(onset.length - 2, Math.ceil((60 * fps) / o.minBPM));
   if (maxLag <= minLag + 2) return null;
@@ -197,6 +200,20 @@ function estimatePeriod(onset, fps, o) {
   let bestLag = minLag;
   for (let lag = minLag; lag <= maxLag; lag++) if (scores[lag] > scores[bestLag]) bestLag = lag;
   if (scores[bestLag] <= 0) return null;
+  // Snares and claps repeat every 2 beats, which can make half the real tempo win. Twice the
+  // tempo is the beat when it's well supported overall AND the kick drum hits at that rate too
+  // (hi-hats between the beats alone don't count).
+  const half = Math.round(bestLag / 2);
+  if (lowOnset && half >= minLag && (60 * fps) / half <= o.fastBPM) {
+    let peak = half;
+    for (let lag = half - 1; lag <= half + 1; lag++) if (lag >= minLag && scores[lag] > scores[peak]) peak = lag;
+    const low = (lag) => {
+      let sum = 0;
+      for (let t = 0; t < lowOnset.length - lag; t++) sum += lowOnset[t] * lowOnset[t + lag];
+      return sum / Math.max(1, lowOnset.length - lag);
+    };
+    if (scores[peak] >= scores[bestLag] * 0.5 && low(peak) >= low(bestLag) * 0.5) bestLag = peak;
+  }
   const a = scores[bestLag - 1], b = scores[bestLag], c = scores[bestLag + 1];
   const d = a - 2 * b + c;
   const shift = Math.abs(d) > 1e-12 ? (0.5 * (a - c)) / d : 0;
@@ -304,4 +321,56 @@ export function retime(analysis, fix) {
   }
   if (fix === 'bar') return { ...analysis, downbeatPhase: (phase + 1) % 4 };
   return analysis;
+}
+
+/**
+ * Moves each beat onto the exact start of its drum hit. The tracker works in ~23ms frames, so its
+ * beats can sit up to a frame off; here the attack is found in 2ms steps near each beat. Beats
+ * without a clear attack (pads, vocals) move by the typical correction of the others, so the
+ * grid stays even.
+ */
+export function refineBeats(samples, sampleRate, beatTimes, { search = 0.035, prior = 0.02, minRise = 1.2 } = {}) {
+  if (beatTimes.length < 2) return beatTimes.slice();
+  const block = Math.max(1, Math.round(sampleRate * 0.002));
+  const count = Math.floor(samples.length / block);
+  // Log energy of the sample-to-sample difference (emphasises attacks over sustained bass).
+  const energy = new Float32Array(count);
+  for (let b = 0; b < count; b++) {
+    let sum = 0;
+    const start = b * block;
+    for (let i = start; i < start + block; i++) {
+      const d = samples[i] - (i > 0 ? samples[i - 1] : 0);
+      sum += d * d;
+    }
+    energy[b] = Math.log(1e-10 + sum / block);
+  }
+  // Rise against the previous 8ms: large where a hit starts.
+  const rise = (b) => {
+    let before = -Infinity;
+    for (let k = 1; k <= 4; k++) if (b - k >= 0) before = Math.max(before, energy[b - k]);
+    return b >= 1 ? energy[b] - before : 0;
+  };
+  const step = block / sampleRate;
+  const moved = [];
+  const shifts = [];
+  for (let i = 0; i < beatTimes.length; i++) {
+    const t = beatTimes[i];
+    const gap = Math.min(i > 0 ? t - beatTimes[i - 1] : Infinity, i < beatTimes.length - 1 ? beatTimes[i + 1] - t : Infinity);
+    const reach = Math.min(search, gap * 0.25);
+    let best = null;
+    for (let b = Math.max(1, Math.floor((t - reach) / step)); b <= Math.min(count - 1, Math.ceil((t + reach) / step)); b++) {
+      const r = rise(b);
+      if (r < minRise) continue;
+      const dt = b * step - t;
+      const score = r * Math.exp(-0.5 * (dt / prior) ** 2);
+      if (!best || score > best.score) best = { score, time: b * step };
+    }
+    moved.push(best ? best.time : null);
+    if (best) shifts.push(best.time - t);
+  }
+  shifts.sort((a, b) => a - b);
+  const typical = shifts.length ? shifts[shifts.length >> 1] : 0;
+  const out = beatTimes.map((t, i) => moved[i] ?? Math.max(0, t + typical));
+  for (let i = 1; i < out.length; i++) if (out[i] <= out[i - 1]) out[i] = out[i - 1] + step; // keep order
+  return out;
 }

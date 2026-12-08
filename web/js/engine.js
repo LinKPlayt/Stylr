@@ -80,6 +80,10 @@ export class Engine {
     this.playing = false;
     this.onTime = null;
     this.onStateChange = null;
+    this.frameInterval = 1 / 60; // measured from the display's refresh (120Hz on newer iPhones)
+    // How far ahead of the audio a recorded frame is drawn, so cuts land on the beat in the
+    // file: the canvas is sampled at 30fps, so a cut drawn on time would show up to a frame late.
+    this.exportLead = 1 / 60;
     this._tick = this._tick.bind(this);
     this.setResolution(CANVAS_W);
   }
@@ -204,9 +208,23 @@ export class Engine {
     if (this.playing) { this.playing = false; this.onStateChange?.(false); }
   }
 
+  /** Edit time of the audio being heard right now (not just processed). */
   get time() {
-    if (this.useAudioClock) return audioContext().currentTime - this.audioOrigin;
-    return performance.now() / 1000 - this.perfOrigin;
+    if (!this.useAudioClock) return performance.now() / 1000 - this.perfOrigin;
+    const ctx = audioContext();
+    if (this.recording) return ctx.currentTime - this.audioOrigin; // the file gets samples as processed
+    // Speakers (and above all Bluetooth headphones) play audio a little after it's processed.
+    const stamp = ctx.getOutputTimestamp?.();
+    if (stamp && stamp.contextTime > 0 && stamp.performanceTime > 0) {
+      return stamp.contextTime + (performance.now() - stamp.performanceTime) / 1000 - this.audioOrigin;
+    }
+    return ctx.currentTime - Math.min(0.5, (ctx.outputLatency || 0) + (ctx.baseLatency || 0)) - this.audioOrigin;
+  }
+
+  /** Frames are drawn for the moment they'll be seen: next screen refresh, or next captured frame. */
+  get lead() {
+    if (!this.recording) return this.frameInterval;
+    return this.recordDestination ? this.exportLead : 1 / 60; // silent files: just centre cuts on frames
   }
 
   /** Renders the whole edit once in real time and returns the recorded video. */
@@ -217,7 +235,7 @@ export class Engine {
       throw new Error('This browser can’t record video. Update iOS to 14.5 or newer and use Safari.');
     }
     const stream = this.canvas.captureStream(30);
-    if (this.audioBuffer) {
+    if (this.audioBuffer && this.exportAudio !== 'none') {
       this.recordDestination = audioContext().createMediaStreamDestination();
       for (const track of this.recordDestination.stream.getAudioTracks()) stream.addTrack(track);
     }
@@ -245,6 +263,81 @@ export class Engine {
     return new Blob(chunks, { type: type.split(';')[0] });
   }
 
+  /**
+   * Measures this phone's recording delay between picture and sound (it differs by browser and
+   * device; ~0.1s in Chrome). Records 2.4 silent seconds of a canvas that flips colour exactly on
+   * three clicks, then finds the clicks and the flips in the file. Returns the delay in seconds,
+   * or null if it couldn't be measured. Nothing is played out loud.
+   */
+  async calibrate(pool) {
+    const ctx = audioContext();
+    const mimeType = pickRecordingType();
+    if (ctx.state !== 'running' || mimeType === null || !HTMLCanvasElement.prototype.captureStream) return null;
+    // Same size and kind of picture as the export (encoder load changes the delay), with a big
+    // black/white square in the middle that flips on each click.
+    const canvas = document.createElement('canvas');
+    canvas.width = this.canvas.width;
+    canvas.height = this.canvas.height;
+    const W = canvas.width, H = canvas.height;
+    const g = canvas.getContext('2d');
+    const stream = canvas.captureStream(30);
+    const dest = ctx.createMediaStreamDestination();
+    for (const track of dest.stream.getAudioTracks()) stream.addTrack(track);
+    const rate = ctx.sampleRate;
+    const clickAt = [0.6, 1.2, 1.8];
+    const buffer = ctx.createBuffer(1, Math.ceil(rate * 2.6), rate);
+    const data = buffer.getChannelData(0);
+    for (const t of clickAt) {
+      const start = Math.floor(t * rate);
+      for (let i = 0; i < rate * 0.03; i++) data[start + i] = 0.8 * Math.sin((2 * Math.PI * 900 * i) / rate) * Math.exp(-i / (rate * 0.006));
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(dest);
+    const origin = ctx.currentTime + 0.12;
+    source.start(origin);
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
+    const chunks = [];
+    recorder.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+    const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+    await new Promise((resolve) => {
+      const frame = () => {
+        const t = ctx.currentTime - origin; // the same clock an export uses
+        if (recorder.state === 'inactive' && t >= 0) recorder.start();
+        const flips = clickAt.filter((c) => c <= t).length;
+        g.drawImage(this.frameCanvas, 0, 0, W, H);
+        g.fillStyle = flips % 2 ? '#fff' : '#000';
+        g.fillRect(W * 0.2, H * 0.3, W * 0.6, H * 0.4);
+        if (t >= 2.4) { recorder.stop(); resolve(); } else requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+    await stopped;
+    stream.getTracks().forEach((track) => track.stop());
+    source.disconnect();
+    const blob = new Blob(chunks, { type: (recorder.mimeType || mimeType || 'video/mp4').split(';')[0] });
+    try {
+      // Sound: where the clicks start in the file.
+      const audio = await decodeAudio(await blob.arrayBuffer());
+      const pcm = audio.getChannelData(0);
+      const clicks = [];
+      for (let i = 0, last = -Infinity; i < pcm.length; i++) {
+        if (Math.abs(pcm[i]) > 0.2 && i - last > audio.sampleRate * 0.3) { clicks.push(i / audio.sampleRate); last = i; }
+      }
+      // Picture: when the colour flips, frame by frame.
+      const flips = await colourFlips(blob, pool);
+      const offsets = flips.map((t) => {
+        let best = Infinity;
+        for (const c of clicks) if (Math.abs(t - c) < Math.abs(best)) best = t - c;
+        return best;
+      }).filter((o) => Math.abs(o) < 0.4).sort((a, b) => a - b);
+      if (offsets.length < 2 || offsets.at(-1) - offsets[0] > 0.08) return null;
+      return offsets[offsets.length >> 1];
+    } catch {
+      return null;
+    }
+  }
+
   cancelRecording() {
     if (!this.recorder) return;
     this.cancelled = true;
@@ -254,8 +347,13 @@ export class Engine {
 
   // ---- internals ----
 
-  _tick() {
+  _tick(stamp) {
     if (!this.playing) return;
+    if (this.lastStamp && stamp > this.lastStamp) {
+      const dt = (stamp - this.lastStamp) / 1000;
+      if (dt > 0.005 && dt < 0.05) this.frameInterval += (dt - this.frameInterval) * 0.1;
+    }
+    this.lastStamp = stamp;
     const t = this.time;
     const { duration } = this.plan;
 
@@ -268,7 +366,7 @@ export class Engine {
       this.stop();
       return;
     }
-    this._renderAt(Math.max(0, t));
+    this._renderAt(Math.min(duration - 0.001, Math.max(0, t + this.lead)));
     if (t >= 0) {
       this.onTime?.(t);
       this.onProgress?.(t / duration);
@@ -373,4 +471,42 @@ export class Engine {
     }
     this.current?.pause();
   }
+}
+
+/** Times (in the file) at which a recorded calibration video flips between black and white. */
+function colourFlips(blob, pool) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement('video');
+    if (!el.requestVideoFrameCallback) { reject(new Error('no frame callbacks')); return; }
+    el.muted = true;
+    el.playsInline = true;
+    el.setAttribute('playsinline', '');
+    const url = URL.createObjectURL(blob);
+    el.src = url;
+    (pool ?? document.body).appendChild(el);
+    const probe = document.createElement('canvas');
+    probe.width = probe.height = 10;
+    const g = probe.getContext('2d', { willReadFrequently: true });
+    const flips = [];
+    let last = null;
+    const finish = () => {
+      clearTimeout(timer);
+      el.pause();
+      el.remove();
+      URL.revokeObjectURL(url);
+      resolve(flips);
+    };
+    const timer = setTimeout(finish, 6000);
+    const onFrame = (now, meta) => {
+      g.drawImage(el, 0, 0, 10, 10);
+      const white = g.getImageData(5, 5, 1, 1).data[0] > 127; // inside the flipping square
+      if (last !== null && white !== last) flips.push(meta.mediaTime);
+      last = white;
+      if (!el.ended) el.requestVideoFrameCallback(onFrame);
+    };
+    el.requestVideoFrameCallback(onFrame);
+    el.onended = finish;
+    el.onerror = () => { clearTimeout(timer); el.remove(); URL.revokeObjectURL(url); reject(new Error('unplayable')); };
+    el.play().catch(() => {});
+  });
 }

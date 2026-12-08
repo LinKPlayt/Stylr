@@ -223,3 +223,11 @@ button:disabled { opacity: 0.35; cursor: default; }
 .wave { width: 100%; height: 36px; display: block; }
 
 .panel .chips { margin-bottom: 0; }
+.song-results .section { margin-top: 4px; font-weight: 600; }
+.song .meta .full { color: var(--pink); font-weight: 600; }
+.tip { background: rgba(255, 61, 135, 0.12); border-radius: 12px; padding: 10px 12px; font-size: 14px; line-height: 1.4; margin: 0; }
+.update-banner { position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top) + 8px); z-index: 60; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 14px; background: #1d1626; border: 1.5px solid var(--pink); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); font-size: 14px; font-weight: 600; }
+.update-banner[hidden] { display: none; }
+.update-banner span { flex: 1; }
+.version-row { text-align: center; font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+.version-row .link { font-size: 13px; padding: 0; }

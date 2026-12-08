@@ -4,6 +4,7 @@ import * as drafts from './drafts.js';
 import { Engine, audioContext, decodeAudio, makeClickBuffer, unlockAudio } from './engine.js';
 import { FX_OPTIONS } from './fx.js';
 import { LOOK_OPTIONS } from './looks.js';
+import { APP_VERSION } from './version.js';
 import { PHOTO_SECONDS, cloneVideo, disposeVideo, dropWorkerMedia, grabThumbnail, isImageFile, loadPhoto, loadVideo } from './media.js';
 import { MAX_SOUND_BYTES, SOUND_ACCEPT, fetchPreview, searchSongs, stopPreview, togglePreview } from './music.js';
 import { PACES, makePlan } from './planner.js';
@@ -22,6 +23,7 @@ const SETTING_OPTIONS = {
   look: LOOK_OPTIONS,
   order: { shuffle: 'Mix it up', ordered: 'As added' },
   quality: { 1080: '1080p (best)', 720: '720p (faster)' },
+  exportAudio: { song: 'Include the song', none: 'Leave it out (add it in TikTok)' },
 };
 
 // One-tap looks: cut speed, beat effect, filter and text style together.
@@ -46,6 +48,7 @@ const state = {
   clips: [],
   sound: null, // { name, artist, artwork, kind, buffer, analysis, baseAnalysis, file }
   songResults: [],
+  fullResults: [], // full-length songs (Audius)
   playingPreview: null,
   manualBpm: 120,
   musicStart: null, // null = auto (most energetic part)
@@ -55,6 +58,7 @@ const state = {
   look: 'natural',
   order: 'shuffle',
   quality: '1080',
+  exportAudio: 'song', // 'none': export silent, add the official sound in TikTok/Reels
   seed: newSeed(),
   seedHistory: [], // earlier remixes, for Undo
   plan: null,
@@ -68,6 +72,11 @@ const state = {
 };
 
 const engine = new Engine($('canvas'));
+// Picture/sound delay of this phone's video recorder, measured once (see Engine.calibrate).
+const SYNC_KEY = 'stylr.exportSync';
+const loadSync = () => { try { const v = JSON.parse(localStorage.getItem(SYNC_KEY)); return v?.ua === navigator.userAgent ? v.lead : null; } catch { return null; } };
+let measuredLead = loadSync();
+if (measuredLead != null) engine.exportLead = measuredLead;
 const pool = $('video-pool');
 const tapTempo = createTapTempo();
 const isEditor = () => document.querySelector('[data-screen="editor"]').classList.contains('active');
@@ -143,29 +152,37 @@ function draftWarn(error) {
 function saveMetaSoon() {
   renderVibes();
   clearTimeout(metaTimer);
-  metaTimer = setTimeout(() => {
-    if (!draftsEnabled || !state.clips.length) return;
-    drafts.saveMeta({
-      savedAt: Date.now(),
-      clips: state.clips.map((c) => ({ id: c.id, name: c.name })),
-      sound: state.sound ? {
-        name: state.sound.name, artist: state.sound.artist, artwork: state.sound.artwork, kind: state.sound.kind,
-        id: state.sound.id, baseAnalysis: state.sound.baseAnalysis, beatFixes: state.sound.beatFixes ?? [],
-      } : null,
-      settings: {
-        length: state.length, pace: state.pace, manualBpm: state.manualBpm, musicStart: state.musicStart,
-        style: state.style, fx: state.fx, look: state.look, order: state.order, quality: state.quality, seed: state.seed,
-      },
-      quote: state.quote,
-    }).catch(draftWarn);
-  }, 400);
+  metaTimer = setTimeout(saveMetaNow, 400);
+}
+
+/** Writes the draft right away (e.g. before an update reloads the app). */
+function saveMetaNow() {
+  clearTimeout(metaTimer);
+  if (!draftsEnabled || !state.clips.length) return Promise.resolve();
+  return drafts.saveMeta({
+    savedAt: Date.now(),
+    clips: state.clips.map((c) => ({ id: c.id, name: c.name })),
+    sound: state.sound ? {
+      name: state.sound.name, artist: state.sound.artist, artwork: state.sound.artwork, kind: state.sound.kind,
+      id: state.sound.id, full: Boolean(state.sound.full), baseAnalysis: state.sound.baseAnalysis, beatFixes: state.sound.beatFixes ?? [],
+    } : null,
+    settings: {
+      length: state.length, pace: state.pace, manualBpm: state.manualBpm, musicStart: state.musicStart,
+      style: state.style, fx: state.fx, look: state.look, order: state.order, quality: state.quality, exportAudio: state.exportAudio, seed: state.seed,
+    },
+    quote: state.quote,
+  }).catch(draftWarn);
 }
 
 let mediaWarned = false;
+const pendingMedia = new Set(); // autosaves still being written
 function saveMedia(id, blob) {
   if (!draftsEnabled || !blob) return;
   drafts.requestPersistence();
-  drafts.putMedia(id, blob).catch((error) => {
+  const write = drafts.putMedia(id, blob);
+  pendingMedia.add(write);
+  write.finally(() => pendingMedia.delete(write)).catch(() => {});
+  write.catch((error) => {
     // Out of space turns autosave off; anything else only skips this one item.
     if (error?.name === 'QuotaExceededError') { draftWarn(error); return; }
     console.warn('autosave skipped', id, error);
@@ -182,7 +199,7 @@ async function refreshResume() {
   } catch {}
 }
 
-async function resumeDraft() {
+async function resumeDraft({ screen = 'editor' } = {}) {
   const button = $('resume');
   button.disabled = true;
   button.textContent = 'Loading your edit…';
@@ -212,7 +229,7 @@ async function resumeDraft() {
     state.quote = meta.quote ?? null;
     syncControls();
     if (!state.clips.length) throw new Error('no clips');
-    show('editor');
+    show(['clips', 'sound', 'quote', 'editor'].includes(screen) ? screen : 'editor');
   } catch {
     toast('Couldn’t restore your last edit. Start a new one?');
   }
@@ -412,11 +429,14 @@ async function runSongSearch(query) {
   if (query.trim().length < 2) return;
   box.innerHTML = '<p class="muted"><span class="spinner"></span>Searching…</p>';
   try {
-    state.songResults = await searchSongs(query);
-    if (!state.songResults.length) box.innerHTML = '<p class="muted">No songs found. Try the artist name, or fewer words.</p>';
+    const { previews, full } = await searchSongs(query);
+    state.songResults = previews;
+    state.fullResults = full;
+    if (!previews.length && !full.length) box.innerHTML = '<p class="muted">No songs found. Try the artist name, or fewer words.</p>';
     else renderSongResults();
   } catch (error) {
     state.songResults = [];
+    state.fullResults = [];
     box.innerHTML = `<p class="muted">${escapeHtml(error.message)} You can still import a song file below.</p>`;
   }
 }
@@ -431,31 +451,41 @@ function rememberSong(song) {
 function renderSongResults() {
   const box = $('song-results');
   box.innerHTML = '';
-  let songs = state.songResults;
-  if (!songs.length && !$('song-query').value.trim()) {
-    songs = loadRecent();
-    if (songs.length) box.insertAdjacentHTML('beforeend', '<small class="muted">Recently used</small>');
+  const sections = [];
+  if (!state.songResults.length && !state.fullResults.length && !$('song-query').value.trim()) {
+    sections.push(['Recently used', loadRecent()]);
+  } else {
+    sections.push(['Full songs', state.fullResults], ['30-second previews', state.songResults]);
   }
-  for (const song of songs) {
-    const row = document.createElement('div');
-    const chosen = state.sound?.kind === 'search' && state.sound.id === song.id;
-    row.className = 'song' + (chosen ? ' selected' : '');
-    row.innerHTML = `<button class="art" aria-label="Play preview">${song.artwork ? `<img src="${escapeHtml(song.artwork)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>${state.playingPreview === song.id ? '❚❚' : '▶'}</span></button>
-      <div class="meta"><b>${escapeHtml(song.title)}${song.explicit ? ' <i class="e">E</i>' : ''}</b><small>${escapeHtml(song.artist)}</small></div>
-      <button class="small use">${chosen ? '✓ Using' : 'Use'}</button>`;
-    row.querySelector('.art').addEventListener('click', () => {
-      togglePreview(song, (id) => { state.playingPreview = id; renderSongResults(); });
-    });
-    row.querySelector('.use').addEventListener('click', () => useSearchedSong(song));
-    box.appendChild(row);
+  for (const [heading, songs] of sections) {
+    if (!songs.length) continue;
+    box.insertAdjacentHTML('beforeend', `<small class="muted section">${heading}</small>`);
+    songs.forEach(addSongRow);
   }
+}
+
+const songLength = (song) => (song.full ? `Full · ${formatTime(song.duration ?? 0)}` : '0:30 preview');
+
+function addSongRow(song) {
+  const box = $('song-results');
+  const row = document.createElement('div');
+  const chosen = state.sound?.kind === 'search' && state.sound.id === song.id;
+  row.className = 'song' + (chosen ? ' selected' : '');
+  row.innerHTML = `<button class="art" aria-label="Play preview">${song.artwork ? `<img src="${escapeHtml(song.artwork)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>${state.playingPreview === song.id ? '❚❚' : '▶'}</span></button>
+    <div class="meta"><b>${escapeHtml(song.title)}${song.explicit ? ' <i class="e">E</i>' : ''}</b><small>${escapeHtml(song.artist)} · <span class="${song.full ? 'full' : ''}">${songLength(song)}</span></small></div>
+    <button class="small use">${chosen ? '✓ Using' : 'Use'}</button>`;
+  row.querySelector('.art').addEventListener('click', () => {
+    togglePreview(song, (id) => { state.playingPreview = id; renderSongResults(); });
+  });
+  row.querySelector('.use').addEventListener('click', () => useSearchedSong(song));
+  box.appendChild(row);
 }
 
 async function useSearchedSong(song) {
   if (analyzing) return;
   stopPreview();
   analyzing = true;
-  renderSound('Downloading the song…');
+  renderSound(song.full ? 'Downloading the full song…' : 'Downloading the song…');
   let blob;
   try {
     blob = await fetchPreview(song);
@@ -466,7 +496,7 @@ async function useSearchedSong(song) {
     return;
   }
   analyzing = false;
-  await importSound(blob, { kind: 'search', id: song.id, name: song.title, artist: song.artist, artwork: song.artwork });
+  await importSound(blob, { kind: 'search', id: song.id, name: song.title, artist: song.artist, artwork: song.artwork, full: Boolean(song.full) });
   if (state.sound?.id === song.id) rememberSong(song);
   renderSongResults();
 }
@@ -501,7 +531,9 @@ function wireBpm(container, labelId, onChange) {
 function soundSummary() {
   const { analysis, name, artist, kind } = state.sound;
   const looped = analysis.looped;
-  const length = looped ? `${Math.round(looped.originalDuration)}s${kind === 'search' ? ' preview' : ''}, looped on the beat` : `${Math.round(analysis.duration)}s`;
+  const length = looped
+    ? `${Math.round(looped.originalDuration)}s${kind === 'search' && !state.sound.full ? ' preview' : ''}, looped on the beat`
+    : state.sound.full ? `full song, ${formatTime(state.sound.buffer?.duration ?? analysis.duration)}` : formatTime(state.sound.buffer?.duration ?? analysis.duration);
   return `<b>🎵 ${escapeHtml(name)}${artist ? ` <span class="muted">· ${escapeHtml(artist)}</span>` : ''}</b>
       <span class="muted">${Math.round(analysis.bpm)} BPM · ${analysis.beatTimes.length} beats · ${length}</span>`;
 }
@@ -784,6 +816,7 @@ async function rebuild({ autoplay = false } = {}) {
     pulseTimes: pulseTimesFor(state.overlay, state.style.animation, state.plan.downbeatTimes),
     fx: state.fx,
     look: state.look,
+    exportAudio: state.exportAudio,
   });
   $('edit-info').textContent = `${state.plan.segments.length} cuts · ${state.plan.duration.toFixed(1)}s`;
   renderTimeline();
@@ -885,6 +918,16 @@ async function exportVideo() {
     const notReady = await engine.prepare();
     if (notReady) console.warn(`${notReady} clip(s) not ready before export`);
     if (exportCancelled) throw new Error('Export cancelled.');
+    if (measuredLead == null && engine.audioBuffer && state.exportAudio !== 'none') {
+      $('export-title').textContent = 'Tuning beat sync for your phone (only once)…';
+      const lead = await engine.calibrate(pool);
+      if (lead != null) {
+        measuredLead = Math.min(0.3, Math.max(0, lead));
+        engine.exportLead = measuredLead;
+        try { localStorage.setItem(SYNC_KEY, JSON.stringify({ ua: navigator.userAgent, lead: measuredLead, at: Date.now() })); } catch {}
+      }
+      if (exportCancelled) throw new Error('Export cancelled.');
+    }
     $('export-title').textContent = 'Rendering your edit…';
     await engine.showStill(0);
     const blob = await engine.record({
@@ -902,6 +945,9 @@ async function exportVideo() {
     link.download = state.exportFile.name;
     $('export-progress').hidden = true;
     $('export-done').hidden = false;
+    const silent = state.exportAudio === 'none' && state.sound;
+    $('silent-tip').hidden = !silent;
+    if (silent) $('silent-tip').innerHTML = `This video has no sound. In TikTok or Reels, tap <b>Add sound</b>, pick <b>${escapeHtml(state.sound.name)}</b>${state.sound.artist ? ` by ${escapeHtml(state.sound.artist)}` : ''}, and slide it so a beat hits right at the start.`;
     loadCaptions();
   } catch (error) {
     $('export-progress').hidden = true;
@@ -1024,6 +1070,7 @@ document.querySelectorAll('select[data-setting]').forEach((select) => {
     saveMetaSoon();
     if (key === 'fx') engine.setOptions({ fx: state.fx });
     else if (key === 'look') engine.setLook(state.look);
+    else if (key === 'exportAudio') engine.setOptions({ exportAudio: state.exportAudio });
     else if (key === 'order') rebuild();
     // quality only changes the export; the preview always renders at PREVIEW_WIDTH
   });
@@ -1082,7 +1129,7 @@ $('song-search').addEventListener('submit', (e) => {
 $('song-query').addEventListener('input', (e) => {
   const q = e.target.value;
   if (q.trim().length >= 3) searchSoon(q, 500); // search as you type
-  else if (!q.trim()) { lastQuery = ''; state.songResults = []; renderSongResults(); }
+  else if (!q.trim()) { lastQuery = ''; state.songResults = []; state.fullResults = []; renderSongResults(); }
 });
 $('opt-none').addEventListener('click', () => { clearSound(); renderSound(); });
 $('sound-next').addEventListener('click', () => { stopPreview(); show(state.visitedEditor ? 'editor' : 'quote'); });
@@ -1192,6 +1239,79 @@ if (!standalone && /iPhone|iPad|iPod/.test(navigator.userAgent)) $('install-hint
 
 syncControls();
 refreshResume();
+
+// ---------- updates ----------
+// The app checks for a newer version when it opens, when it comes back on screen and every 15
+// minutes. "Update now" saves the edit, loads the new version and reopens the same screen, so
+// nobody has to close the app from the app switcher.
+
+let updateShown = false;
+async function checkForUpdate({ manual = false } = {}) {
+  try {
+    const response = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    const { version } = await response.json();
+    if (Number(version) > APP_VERSION) {
+      updateShown = true;
+      $('update-banner').hidden = false;
+      navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
+    } else if (manual) {
+      toast(`You’re on the latest version of stylr (v${APP_VERSION}).`);
+    }
+  } catch {
+    if (manual) toast('Couldn’t check for updates. Are you online?');
+  }
+}
+
+async function applyUpdate() {
+  if (exporting) { toast('Finish or cancel the export first, then update.'); return; }
+  const screen = document.querySelector('.screen.active')?.dataset.screen ?? 'home';
+  const hasEdit = state.clips.length > 0 && screen !== 'home';
+  if (hasEdit && !draftsEnabled && !confirm('Your phone is too low on storage to keep this edit through the update. Update anyway?')) return;
+  const button = $('update-now');
+  button.disabled = true;
+  button.textContent = 'Updating…';
+  engine.stop();
+  stopPreview();
+  if (hasEdit && draftsEnabled) {
+    await Promise.allSettled([...pendingMedia]);
+    await saveMetaNow();
+  }
+  try { sessionStorage.setItem('stylr.afterUpdate', JSON.stringify({ screen: hasEdit ? screen : 'home', at: Date.now() })); } catch {}
+  // Let the new service worker take over first, so the reload gets the new version's files.
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    await registration?.update();
+    const incoming = registration?.installing || registration?.waiting;
+    if (incoming) {
+      incoming.postMessage({ type: 'skip-waiting' });
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 4000);
+        navigator.serviceWorker.addEventListener('controllerchange', () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+    }
+  } catch {}
+  location.reload();
+}
+
+async function afterUpdate() {
+  let info = null;
+  try {
+    info = JSON.parse(sessionStorage.getItem('stylr.afterUpdate'));
+    sessionStorage.removeItem('stylr.afterUpdate');
+  } catch {}
+  if (!info || Date.now() - info.at > 5 * 60_000) return;
+  if (info.screen && info.screen !== 'home') await resumeDraft({ screen: info.screen });
+  toast(`Updated ✨ You’re on the latest stylr (v${APP_VERSION}).`);
+}
+
+$('update-now').addEventListener('click', applyUpdate);
+$('update-later').addEventListener('click', () => { $('update-banner').hidden = true; });
+$('check-updates').addEventListener('click', () => checkForUpdate({ manual: true }));
+$('app-version').textContent = `v${APP_VERSION}`;
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !updateShown) checkForUpdate(); });
+setInterval(() => { if (!document.hidden && !updateShown) checkForUpdate(); }, 15 * 60_000);
+setTimeout(checkForUpdate, 3000);
+afterUpdate();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

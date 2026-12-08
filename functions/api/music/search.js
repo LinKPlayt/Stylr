@@ -1,6 +1,8 @@
 // GET /api/music/search?q=… → songs with 30-second previews, from Apple's free iTunes Search
-// API and Deezer's free API (no keys). Results are cached at the edge for 10 minutes.
+// API and Deezer's free API (no keys), plus full-length songs from Audius. Results are cached at
+// the edge for 10 minutes.
 import { clean, guardRequest, json } from '../../../lib/ai.js';
+import { searchAudius } from '../../../lib/audius.js';
 
 const ART = (url) => (url ? url.replace(/\/\d+x\d+bb\./, '/300x300bb.') : null);
 
@@ -68,9 +70,12 @@ export async function onRequestGet({ request, waitUntil }) {
   const hit = await cache?.match(key);
   if (hit) return hit;
 
-  const { results, source } = await searchSongs(q, country);
-  if (!source) return json({ error: 'Song search is unavailable right now. Try again in a minute.', results: [] }, 502);
-  const response = new Response(JSON.stringify({ results, source }), {
+  const [{ results, source }, full] = await Promise.all([
+    searchSongs(q, country),
+    searchAudius(q).catch(() => []),
+  ]);
+  if (!source && !full.length) return json({ error: 'Song search is unavailable right now. Try again in a minute.', results: [] }, 502);
+  const response = new Response(JSON.stringify({ results, full, source }), {
     // Short: Deezer's preview links expire (the preview endpoint can refresh them by id).
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=600' },
   });

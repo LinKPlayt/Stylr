@@ -1,11 +1,11 @@
 // Offline support (network-first, so updates show up right away) and a /media/ route that
 // serves imported videos with proper byte-range responses. iOS Safari sometimes stalls on
 // blob: URLs for video; a normal same-origin URL with range support plays reliably.
-const CACHE = 'stylr-v6';
+const CACHE = 'stylr-v7';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'quotes.json',
   'js/app.js', 'js/audio.js', 'js/beat.js', 'js/drafts.js', 'js/engine.js', 'js/fx.js', 'js/looks.js', 'js/music.js',
-  'js/media.js', 'js/planner.js', 'js/probe.js', 'js/quotes.js', 'js/text.js',
+  'js/media.js', 'js/planner.js', 'js/probe.js', 'js/quotes.js', 'js/text.js', 'js/version.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
@@ -29,6 +29,7 @@ self.addEventListener('message', (event) => {
   if (data.type === 'media' && data.blob) media.set(data.id, data.blob);
   if (data.type === 'media-drop') media.delete(data.id);
   if (data.type === 'media-clear') media.clear();
+  if (data.type === 'skip-waiting') self.skipWaiting();
   event.ports?.[0]?.postMessage({ ok: true });
 });
 

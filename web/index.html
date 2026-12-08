@@ -34,6 +34,7 @@
           </div>
           <button class="primary" id="start">✨ New edit</button>
           <button class="secondary" id="resume" hidden>↩︎ Continue last edit</button>
+          <p class="version-row"><span id="app-version"></span> · <button class="link" id="check-updates">Check for updates</button></p>
           <p class="install-hint" id="install-hint" hidden>
             Tip: tap <b>Share</b> → <b>Add to Home Screen</b> to use stylr like an app.
           </p>
@@ -77,7 +78,7 @@
             <button class="small" type="submit">Search</button>
           </form>
           <div id="song-results" class="song-results"></div>
-          <small class="muted" id="song-search-note">Uses each song’s 30-second preview, looped on the beat for longer edits.</small>
+          <small class="muted" id="song-search-note">“Full songs” are complete tracks from Audius. Other songs use their 30-second preview, looped on the beat; for the whole official song, export without it and add the sound in TikTok.</small>
         </div>
         <label class="option" id="opt-song">
           <input type="file" id="song-input" hidden>
@@ -202,6 +203,9 @@
               <label><span>Export quality</span><select data-setting="quality"></select></label>
               <label class="toggle"><span>Safe zones</span><input type="checkbox" id="guides"><b>Show</b></label>
             </div>
+            <div class="selects">
+              <label><span>Song in the video</span><select data-setting="exportAudio"></select></label>
+            </div>
             <button class="secondary slim" data-go="quote">✏️ Change the text</button>
             <button class="secondary slim" data-go="clips">🎞️ Change clips</button>
           </div>
@@ -228,6 +232,7 @@
           <h3>Your edit is ready 🎉</h3>
           <button class="primary" id="share">Save to Photos / Share</button>
           <a class="secondary as-button" id="download" download>Download file</a>
+          <p class="tip" id="silent-tip" hidden></p>
           <p class="muted small-print">On the share sheet, tap <b>Save Video</b> to put it in Photos, or pick TikTok/Instagram to post directly.</p>
           <div class="caption-card">
             <div class="caption-head"><b>Caption ideas</b><button class="link" id="caption-more">↻ New ideas</button></div>
@@ -251,6 +256,11 @@
     </div>
 
     <div class="toast" id="toast" hidden></div>
+    <div class="update-banner" id="update-banner" role="status" hidden>
+      <span>✨ A new version of stylr is ready</span>
+      <button class="small" id="update-now">Update now</button>
+      <button class="link" id="update-later" aria-label="Later">✕</button>
+    </div>
   </div>
 
   <!-- Clip videos live here: visible to the browser (so iOS keeps decoding them) but not to you. -->

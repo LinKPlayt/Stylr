@@ -1,4 +1,5 @@
-// Song search (free 30-second previews from iTunes, with Deezer as a backup) and sound files.
+// Song search (free 30-second previews from Deezer/iTunes, plus full-length songs from Audius)
+// and sound files.
 
 async function getJson(path) {
   const response = await fetch(path, { headers: { accept: 'application/json' } });
@@ -7,17 +8,23 @@ async function getJson(path) {
   return data;
 }
 
-/** @returns {Promise<{id,title,artist,album,artwork,preview,explicit}[]>} */
+/** @returns {Promise<{previews: object[], full: object[]}>} songs: {id,title,artist,artwork,preview,full?,duration?} */
 export async function searchSongs(query) {
   const q = query.trim();
-  if (q.length < 2) return [];
+  if (q.length < 2) return { previews: [], full: [] };
   const data = await getJson(`api/music/search?q=${encodeURIComponent(q)}`);
-  return Array.isArray(data.results) ? data.results : [];
+  return {
+    previews: Array.isArray(data.results) ? data.results : [],
+    full: Array.isArray(data.full) ? data.full : [],
+  };
 }
 
-/** Downloads a song preview (through our server, so its beat can be read). */
-/** Our proxied URL for a song's preview (refreshes expired Deezer links). */
-export const previewUrl = (song) => `api/music/preview?src=${encodeURIComponent(song.preview)}&id=${encodeURIComponent(song.id)}`;
+/** Our proxied URL for a song's audio (refreshes expired Deezer links; full songs go by id). */
+export const previewUrl = (song) => (song.preview
+  ? `api/music/preview?src=${encodeURIComponent(song.preview)}&id=${encodeURIComponent(song.id)}`
+  : `api/music/preview?id=${encodeURIComponent(song.id)}`);
+
+/** Downloads a song (through our server, so its beat can be read). */
 
 export async function fetchPreview(song) {
   const response = await fetch(previewUrl(song));

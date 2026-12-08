@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { onRequestGet as preview, allowedPreview } from '../functions/api/music/preview.js';
 import { onRequestGet as search, fromItunes, fromDeezer } from '../functions/api/music/search.js';
+import { audiusId, fromAudius } from '../lib/audius.js';
 
 const realFetch = globalThis.fetch;
 const withFetch = async (impl, fn) => {
@@ -25,6 +26,7 @@ test('search falls back to iTunes when Deezer fails', async () => {
   const calls = [];
   const res = await withFetch(async (url) => {
     calls.push(String(url));
+    if (String(url).includes('audius')) return new Response('nope', { status: 503 });
     if (String(url).includes('deezer')) return new Response('nope', { status: 503 });
     return Response.json({ results: [{ kind: 'song', trackId: 1, trackName: 'Fallback', artistName: 'X', previewUrl: 'https://audio-ssl.itunes.apple.com/1.m4a' }] });
   }, () => search({ request: get('/api/music/search?q=blinding%20lights') }));
@@ -32,8 +34,10 @@ test('search falls back to iTunes when Deezer fails', async () => {
   const data = await res.json();
   assert.equal(data.source, 'itunes');
   assert.equal(data.results[0].title, 'Fallback');
-  assert.match(calls[0], /api\.deezer\.com\/search\?q=blinding%20lights/);
-  assert.match(calls[1], /itunes\.apple\.com\/search\?term=blinding%20lights/);
+  const music = calls.filter((u) => !u.includes('audius'));
+  assert.match(music[0], /api\.deezer\.com\/search\?q=blinding%20lights/);
+  assert.match(music[1], /itunes\.apple\.com\/search\?term=blinding%20lights/);
+  assert.deepEqual(data.full, []);
 });
 
 test('search rejects other websites and short queries', async () => {
@@ -108,4 +112,45 @@ test('preview answers byte ranges (Safari needs them to play)', async () => {
   const tail = await withFetch(async () => new Response(bytes, { headers: { 'content-type': 'audio/x-m4a' } }),
     () => preview({ request: get(`/api/music/preview?src=${src}`, { range: 'bytes=-5' }) }));
   assert.equal(tail.headers.get('content-range'), 'bytes 95-99/100');
+});
+
+const auTrack = (id, extra = {}) => ({ id, title: `Song ${id}`, duration: 200, user: { name: 'Artist' }, artwork: { '480x480': 'https://img.example/a.jpg' }, ...extra });
+
+test('maps Audius full-length songs, skipping clips, odd ids and unstreamable tracks', () => {
+  const out = fromAudius({ data: [auTrack('Ab12'), auTrack('short', { duration: 12 }), auTrack('bad/id'), auTrack('Nope', { is_streamable: false })] });
+  assert.deepEqual(out, [{ id: 'au-Ab12', title: 'Song Ab12', artist: 'Artist', album: '', artwork: 'https://img.example/a.jpg', preview: null, full: true, duration: 200, explicit: false }]);
+  assert.equal(audiusId('au-Ab12'), 'Ab12');
+  assert.equal(audiusId('au-../x'), null);
+  assert.equal(audiusId('dz-1'), null);
+});
+
+test('search returns full songs next to previews', async () => {
+  const res = await withFetch(async (url) => {
+    const u = String(url);
+    if (u.includes('audius')) {
+      assert.match(u, /^https:\/\/api\.audius\.co\/v1\/tracks\/search\?query=lofi%20beat&app_name=stylr$/);
+      return Response.json({ data: [auTrack('Full1')] });
+    }
+    return Response.json({ data: [{ id: 1, title: 'P', artist: { name: 'A' }, album: {}, preview: 'https://cdnt-preview.dzcdn.net/1.mp3' }] });
+  }, () => search({ request: get('/api/music/search?q=lofi%20beat') }));
+  const data = await res.json();
+  assert.equal(data.results[0].id, 'dz-1');
+  assert.equal(data.full[0].id, 'au-Full1');
+  assert.equal(data.full[0].full, true);
+});
+
+test('full songs stream from Audius by id, with a discovery-node fallback', async () => {
+  const calls = [];
+  const res = await withFetch(async (url) => {
+    const u = String(url);
+    calls.push(u);
+    if (u === 'https://api.audius.co') return Response.json({ data: ['https://node.audius.example'] });
+    if (u.startsWith('https://api.audius.co/v1/')) return new Response('down', { status: 502 });
+    if (u === 'https://node.audius.example/v1/tracks/Full1/stream?app_name=stylr') return new Response(new Uint8Array(4000), { headers: { 'content-type': 'audio/mpeg' } });
+    return new Response('?', { status: 404 });
+  }, () => preview({ request: get('/api/music/preview?id=au-Full1&src=https%3A%2F%2Fevil.example%2Fx.mp3') }));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'audio/mpeg');
+  assert.equal((await res.arrayBuffer()).byteLength, 4000);
+  assert.ok(!calls.some((u) => u.includes('evil')), 'the client-supplied src is ignored for full songs');
 });
