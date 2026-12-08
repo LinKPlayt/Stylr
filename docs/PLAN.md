@@ -29,7 +29,7 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 | Need | Free solution | Free allowance vs. our use |
 |---|---|---|
 | Hosting | Cloudflare Pages | Unlimited static requests & bandwidth, 500 deploys/month |
-| AI quote ideas | Cloudflare Workers AI (Llama 3.1 8B) via a Pages Function | 10,000 neurons/day ≈ ~1,000 requests/day; Pages Functions: 100,000 requests/day. Free plan never bills; it just stops for the day |
+| AI quote ideas + captions | Cloudflare Workers AI (Gemma 4 26B, then GLM-4.7 Flash, then Llama 3.3 70B) via Pages Functions | 10,000 neurons/day ≈ ~2,000 requests/day at ~5 neurons each; Pages Functions: 100,000 requests/day. Free plan never bills; it just stops for the day |
 | Video editing | The phone's own browser: Canvas + `MediaRecorder` | Unlimited, on-device |
 | Beat detection | Our own JavaScript DSP | Unlimited, on-device |
 | Installing | "Add to Home Screen" (PWA) | No App Store, no $99/yr developer account |
@@ -70,18 +70,19 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 - [x] Text looks, fonts, safe positions, beat-pulse/pop-in
 - [x] Live preview + 1080×1920 export → Save to Photos / share to TikTok/IG
 - [x] Cloudflare Pages config, automated tests
+- [x] Live at https://stylr-app.pages.dev
 
 ### Phase 1: Real-phone polish (next)
 - [ ] Test on a few iPhones (iOS 16/17/18) with real clips and songs; tune beat detection
-- [ ] Safe-zone overlay toggle (shows where TikTok's buttons/caption will sit)
-- [ ] Drag to reposition the quote; text size slider; color presets
-- [ ] Manually nudge the song start (waveform scrubber)
-- [ ] Save drafts on the phone (IndexedDB) so an edit survives closing the app
+- [x] Safe-zone overlay toggle (shows where TikTok's buttons/caption will sit)
+- [x] Drag to reposition the quote; text size slider; color presets
+- [x] Manually pick the song start (slider snapped to downbeats)
+- [x] Save drafts on the phone (IndexedDB) so an edit survives closing the app
 - [ ] Onboarding with sample clips so new users can try it in 10 seconds
-- [ ] Export quality option (720p for older phones)
+- [x] Export quality option (720p for older phones)
 
 ### Phase 2: Smart editing
-- [ ] Beat effects: zoom punch, flash, shake, speed ramps on downbeats
+- [x] Beat effects: zoom punch, flash, shake (speed ramps still to do)
 - [ ] Faster cuts in the chorus, slower in verses (energy-matched pacing)
 - [ ] Best-moment picker: skip blurry/dark/static parts of clips (on-device frame analysis)
 - [ ] Keep the face centered when cropping landscape clips (on-device face detection)
@@ -89,8 +90,8 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 
 ### Phase 3: Content engine
 - [ ] Viral text templates: "POV:", "me when…", "nobody: / me:", list reveals
-- [ ] Word-by-word / line-by-line reveals timed to beats
-- [ ] AI caption + hashtag suggestions for the post (same free Workers AI)
+- [x] Line-by-line reveals timed to beats (word-by-word still to do)
+- [x] AI caption + hashtag suggestions for the post (same free Workers AI)
 - [ ] Batch mode: "make 5 edits" from the same clips with different quotes
 
 ### Phase 4: Growth (still free)
@@ -105,9 +106,10 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 | Export is real-time (a 45s edit takes about 45s) and the screen must stay on | Progress bar, screen wake lock, clear "keep stylr open" message |
 | Safari stops rendering if you switch apps mid-export | Export is cancelled cleanly with a message; just tap Export again |
 | Apple Music/Spotify songs can't be imported (protected) | "No sound" + trending sound in TikTok; or songs/voiceovers you own |
-| Older iPhones may drop frames at 1080p | Add a 720p export option (Phase 1) |
+| Older iPhones may drop frames at 1080p | 720p export option (More tab) |
 | HDR iPhone clips can look slightly flatter after export | Browser tone-maps; acceptable for social, revisit if users notice |
-| Free AI allowance runs out | Automatic fallback to built-in quotes; resets daily |
+| Free AI allowance runs out | Automatic fallback to built-in quotes and offline captions; resets daily |
+| Workers AI retires models (Llama 3.1 8B was retired in 2026) | Three-model fallback chain; replies' `skipped` field says why a model was passed over |
 
 ## 6. Definition of done for v1.0
 1. A first-time user goes from opening the link to a saved video in **under 60 seconds**.

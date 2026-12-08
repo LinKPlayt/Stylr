@@ -65,3 +65,36 @@ test('blocks other websites from using the free AI allowance', async () => {
   });
   assert.equal((await onRequestPost({ request: same, env })).status, 200);
 });
+
+test('joins replies that come as one JSON array per line', async () => {
+  const reply = '[{"text":"my brain has 47 tabs open","punchline":"and one is playing music"}]\n[{"text":"i\'m not lazy, i\'m in energy saving mode"}]\n[{"text":"bad idea [but fun]"}]';
+  const env = { AI: { run: async () => ({ choices: [{ message: { content: reply } }] }) } };
+  const res = await onRequestPost({ env, request: new Request('https://x/api/quotes', { method: 'POST', body: '{"vibe":"funny"}' }) });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.deepEqual(data.quotes.map((q) => q.text), ['my brain has 47 tabs open', "i'm not lazy, i'm in energy saving mode", 'bad idea [but fun]']);
+  assert.equal(data.quotes[0].punchline, 'and one is playing music');
+  assert.equal(data.model, '@cf/google/gemma-4-26b-a4b-it');
+});
+
+test('drops lines that echo the prompt examples', async () => {
+  const { parseQuotes } = await import('../functions/api/quotes.js');
+  const out = parseQuotes('[{"text":"Me opening the fridge for the 9th time"},{"text":"fresh one"}]');
+  assert.deepEqual(out.map((q) => q.text), ['fresh one']);
+});
+
+test('attaches a split-out {"punchline"} entry to the line before it', async () => {
+  const { parseQuotes } = await import('../functions/api/quotes.js');
+  const out = parseQuotes('[{"text":"me at 3am"},{"punchline":"rethinking 2012"},{"text":"solo"},{"punchline":"orphan payoff"},{"punchline":"second one ignored"}]');
+  assert.deepEqual(out, [
+    { text: 'me at 3am', punchline: 'rethinking 2012' },
+    { text: 'solo', punchline: 'orphan payoff' },
+  ]);
+});
+
+test('reasoning models get thinking turned off', async () => {
+  const inputs = [];
+  const env = { AI: { run: async (model, input) => { inputs.push({ model, input }); return { response: '[{"text":"ok"}]' }; } } };
+  await onRequestPost({ env, request: new Request('https://x/api/quotes', { method: 'POST', body: '{}' }) });
+  assert.equal(inputs[0].input.chat_template_kwargs.enable_thinking, false);
+});
