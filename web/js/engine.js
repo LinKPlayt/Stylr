@@ -1,0 +1,283 @@
+// Plays an edit plan in real time onto a canvas (video + quote) with the music, and records
+// it with MediaRecorder. Real-time rendering is what Safari on iPhone supports reliably.
+import { segmentIndexAt } from './planner.js';
+import { CANVAS_W, drawOverlay } from './text.js';
+
+let audioCtx = null;
+
+export function audioContext() {
+  if (!audioCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new Ctx();
+  }
+  return audioCtx;
+}
+
+/** Call from a tap handler: lets audio play (even with the silent switch on, where supported). */
+export async function unlockAudio() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  const ctx = audioContext();
+  if (ctx.state !== 'running') {
+    try { await ctx.resume(); } catch {}
+  }
+}
+
+export function decodeAudio(arrayBuffer) {
+  const ctx = audioContext();
+  return new Promise((resolve, reject) => {
+    const result = ctx.decodeAudioData(arrayBuffer, resolve, reject);
+    if (result && typeof result.then === 'function') result.then(resolve, reject);
+  });
+}
+
+export function pickRecordingType() {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const types = [
+    'video/mp4;codecs="avc1.42E01E, mp4a.40.2"',
+    'video/mp4;codecs=avc1',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ];
+  return types.find((t) => MediaRecorder.isTypeSupported?.(t)) ?? '';
+}
+
+export class Engine {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.frameCanvas = document.createElement('canvas'); // last good video frame
+    this.frameCtx = this.frameCanvas.getContext('2d');
+    this.plan = null;
+    this.overlay = null;
+    this.playing = false;
+    this.onTime = null;
+    this.onStateChange = null;
+    this._tick = this._tick.bind(this);
+    this.setResolution(CANVAS_W);
+  }
+
+  setResolution(width) {
+    const height = Math.round((width * 16) / 9);
+    for (const c of [this.canvas, this.frameCanvas]) { c.width = width; c.height = height; }
+    this.frameCtx.fillStyle = '#000';
+    this.frameCtx.fillRect(0, 0, width, height);
+  }
+
+  /** @param {{plan, clips, audioBuffer, overlay, animation, pulseTimes}} edit */
+  configure(edit) {
+    this.stop();
+    Object.assign(this, edit);
+    const byId = new Map(edit.clips.map((c) => [c.id, c]));
+    const uses = new Map();
+    // Each segment gets a <video> element. A clip used back-to-back alternates between two
+    // elements so the next shot can be pre-seeked while the current one plays.
+    this.segmentVideos = edit.plan.segments.map((seg) => {
+      const clip = byId.get(seg.clipId);
+      const n = uses.get(clip.id) ?? 0;
+      uses.set(clip.id, n + 1);
+      return clip.els[n % clip.els.length];
+    });
+  }
+
+  setOverlay(overlay, animation, pulseTimes) {
+    Object.assign(this, { overlay, animation, pulseTimes });
+    if (!this.playing) this._composite(this.stillTime ?? 0);
+  }
+
+  /** Shows a still frame (used before the first play and after settings change). */
+  async showStill(t = 0) {
+    if (!this.plan) return;
+    this.stillTime = t;
+    const i = segmentIndexAt(this.plan, t);
+    const seg = this.plan.segments[i];
+    const el = this.segmentVideos[i];
+    const target = seg.sourceStart + (t - seg.timelineStart) * (seg.sourceDuration / seg.timelineDuration);
+    if (Math.abs(el.currentTime - target) > 0.05) {
+      await new Promise((resolve) => {
+        const done = () => { clearTimeout(timer); el.removeEventListener('seeked', done); resolve(); };
+        const timer = setTimeout(done, 1500);
+        el.addEventListener('seeked', done);
+        el.currentTime = target;
+      });
+    }
+    this._captureVideo(el);
+    this._composite(t);
+  }
+
+  play({ loop = true } = {}) {
+    this._stopPlayback();
+    if (!this.plan) return;
+    this.loop = loop;
+    this.segIndex = -1;
+    this.current = null;
+    const lead = 0.12;
+    this._enterSegment(0, 0, false);
+
+    const ctx = audioContext();
+    this.useAudioClock = Boolean(this.audioBuffer) && ctx.state === 'running';
+    if (this.audioBuffer) {
+      const source = ctx.createBufferSource();
+      source.buffer = this.audioBuffer;
+      const gain = ctx.createGain();
+      source.connect(gain);
+      gain.connect(ctx.destination);
+      if (this.recordDestination) gain.connect(this.recordDestination);
+      const start = ctx.currentTime + lead;
+      const { duration, musicStart } = this.plan;
+      const fade = Math.min(0.35, duration);
+      gain.gain.setValueAtTime(1, start + duration - fade);
+      gain.gain.linearRampToValueAtTime(0, start + duration);
+      source.start(start, musicStart, duration);
+      this.source = source;
+      this.audioOrigin = start;
+    }
+    this.perfOrigin = performance.now() / 1000 + lead;
+    this.playing = true;
+    this.onStateChange?.(true);
+    this.raf = requestAnimationFrame(this._tick);
+  }
+
+  stop() {
+    this._stopPlayback();
+    if (this.playing) { this.playing = false; this.onStateChange?.(false); }
+  }
+
+  get time() {
+    if (this.useAudioClock) return audioContext().currentTime - this.audioOrigin;
+    return performance.now() / 1000 - this.perfOrigin;
+  }
+
+  /** Renders the whole edit once in real time and returns the recorded video. */
+  async record({ onProgress } = {}) {
+    if (!this.plan) throw new Error('Nothing to export yet.');
+    const mimeType = pickRecordingType();
+    if (mimeType === null || !this.canvas.captureStream) {
+      throw new Error('This browser can’t record video. Update iOS to 14.5 or newer and use Safari.');
+    }
+    const stream = this.canvas.captureStream(30);
+    if (this.audioBuffer) {
+      this.recordDestination = audioContext().createMediaStreamDestination();
+      for (const track of this.recordDestination.stream.getAudioTracks()) stream.addTrack(track);
+    }
+    const options = { videoBitsPerSecond: 10_000_000, audioBitsPerSecond: 192_000 };
+    if (mimeType) options.mimeType = mimeType;
+    const recorder = new MediaRecorder(stream, options);
+    const chunks = [];
+    recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+
+    this.recorder = recorder;
+    this.onProgress = onProgress;
+    this.cancelled = false;
+    this.play({ loop: false });
+    await stopped;
+
+    stream.getTracks().forEach((t) => t.stop());
+    this.recordDestination = null;
+    this.recorder = null;
+    this.onProgress = null;
+    if (this.cancelled) throw new Error('Export was interrupted. Keep stylr open on screen while it renders.');
+    const type = recorder.mimeType || mimeType || 'video/mp4';
+    return new Blob(chunks, { type: type.split(';')[0] });
+  }
+
+  cancelRecording() {
+    if (!this.recorder) return;
+    this.cancelled = true;
+    this._finishRecording();
+  }
+
+  // ---- internals ----
+
+  _tick() {
+    if (!this.playing) return;
+    const t = this.time;
+    const { duration } = this.plan;
+
+    if (this.recorder && this.recorder.state === 'inactive' && t >= 0) this.recorder.start();
+
+    if (t >= duration) {
+      if (this.loop) { this.play({ loop: true }); return; }
+      this._renderAt(duration - 0.001);
+      this._finishRecording();
+      this.stop();
+      return;
+    }
+    this._renderAt(Math.max(0, t));
+    if (t >= 0) {
+      this.onTime?.(t);
+      this.onProgress?.(t / duration);
+    }
+    this.raf = requestAnimationFrame(this._tick);
+  }
+
+  _finishRecording() {
+    if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
+    else if (this.recorder) this.recorder.onstop?.();
+    this._stopPlayback();
+  }
+
+  _renderAt(t) {
+    const i = segmentIndexAt(this.plan, t);
+    if (i !== this.segIndex) this._enterSegment(i, t, true);
+    if (this.current && this.current.paused && this.playing && this.time >= 0) {
+      this.current.play().catch(() => {});
+    }
+    this._captureVideo(this.current);
+    this._composite(t);
+  }
+
+  _enterSegment(i, t, play) {
+    const seg = this.plan.segments[i];
+    const el = this.segmentVideos[i];
+    if (this.current && this.current !== el) this.current.pause();
+    const rate = seg.sourceDuration / seg.timelineDuration;
+    const expected = seg.sourceStart + (t - seg.timelineStart) * rate;
+    if (Math.abs(el.currentTime - expected) > 0.12) el.currentTime = expected;
+    el.playbackRate = Math.min(2, Math.max(0.5, rate));
+    if (play) el.play().catch(() => {});
+    this.current = el;
+    this.segIndex = i;
+    // Pre-seek the next shot so the cut is instant.
+    const next = this.plan.segments[i + 1];
+    const nextEl = this.segmentVideos[i + 1];
+    if (next && nextEl && nextEl !== el) {
+      nextEl.pause();
+      nextEl.currentTime = next.sourceStart;
+    }
+  }
+
+  /** Copies the current video frame (cropped to fill 9:16) into the frame buffer. */
+  _captureVideo(el) {
+    if (!el || el.readyState < 2 || !el.videoWidth) return; // keep the last good frame
+    const { width: W, height: H } = this.frameCanvas;
+    const vw = el.videoWidth, vh = el.videoHeight;
+    const scale = Math.max(W / vw, H / vh);
+    const sw = W / scale, sh = H / scale;
+    try {
+      this.frameCtx.drawImage(el, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H);
+    } catch {}
+  }
+
+  _composite(t) {
+    const { ctx, canvas } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.frameCanvas, 0, 0);
+    const k = canvas.width / CANVAS_W;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    drawOverlay(ctx, this.overlay, t, this.animation, this.pulseTimes ?? []);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  _stopPlayback() {
+    cancelAnimationFrame(this.raf);
+    if (this.source) {
+      try { this.source.stop(); } catch {}
+      this.source.disconnect();
+      this.source = null;
+    }
+    this.current?.pause();
+  }
+}

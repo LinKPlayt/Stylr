@@ -1,0 +1,8 @@
+# Cloudflare Pages config (read automatically when Pages builds this repo).
+name = "stylr"
+pages_build_output_dir = "./web"
+compatibility_date = "2025-01-01"
+
+# Free Workers AI binding used by functions/api/quotes.js for "AI ideas".
+[ai]
+binding = "AI"

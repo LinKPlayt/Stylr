@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>stylr</title>
+  <meta name="description" content="Turn your clips into beat-synced edits with a quote on screen.">
+  <meta name="theme-color" content="#0b0b10">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="stylr">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+
+    <!-- HOME -->
+    <section class="screen active" data-screen="home">
+      <div class="home">
+        <div class="home-hero">
+          <h1 class="logo">stylr</h1>
+          <p class="tagline">Your clips. A beat. A quote that hits.</p>
+        </div>
+        <div class="home-actions">
+          <label class="field-label">How long?</label>
+          <div class="segmented" data-bind="length">
+            <button data-value="15" class="on">15s</button>
+            <button data-value="30">30s</button>
+            <button data-value="45">45s</button>
+          </div>
+          <button class="primary" id="start">✨ New edit</button>
+          <p class="install-hint" id="install-hint" hidden>
+            Tip: tap <b>Share</b> → <b>Add to Home Screen</b> to use stylr like an app.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 1: CLIPS -->
+    <section class="screen" data-screen="clips">
+      <header class="topbar"><button class="back" data-go="home">‹ Back</button></header>
+      <div class="scroll">
+        <div class="step-head">
+          <span class="step">STEP 1 OF 3</span>
+          <h2>Add your clips</h2>
+          <p>3–10 videos of you work best: walking, posing, laughing, getting ready. Anything with movement.</p>
+        </div>
+        <div class="clip-grid" id="clip-grid">
+          <label class="clip-add">
+            <input type="file" id="clip-input" accept="video/*" multiple hidden>
+            <span class="plus">+</span><span>Add</span>
+          </label>
+        </div>
+        <p class="muted center" id="clip-status"></p>
+      </div>
+      <footer class="bottombar"><button class="primary" id="clips-next" disabled>Next: pick a sound</button></footer>
+    </section>
+
+    <!-- STEP 2: SOUND -->
+    <section class="screen" data-screen="sound">
+      <header class="topbar"><button class="back" data-go="clips">‹ Back</button></header>
+      <div class="scroll">
+        <div class="step-head">
+          <span class="step">STEP 2 OF 3</span>
+          <h2>Pick a sound</h2>
+          <p>stylr finds the beat and cuts your clips right on it.</p>
+        </div>
+        <label class="option" id="opt-song">
+          <input type="file" id="song-input" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden>
+          <span class="option-icon">🎵</span>
+          <span class="option-text"><b>Import a song</b><small>MP3, M4A or WAV from Files</small></span>
+        </label>
+        <label class="option" id="opt-video">
+          <input type="file" id="sound-video-input" accept="video/*" hidden>
+          <span class="option-icon">🎬</span>
+          <span class="option-text"><b>Use sound from a video</b><small>Pull the audio out of any video</small></span>
+        </label>
+        <button class="option" id="opt-none">
+          <span class="option-icon">🔇</span>
+          <span class="option-text"><b>No sound, I'll add a trending one</b><small>Cut to a beat now, add the sound in TikTok or Reels</small></span>
+        </button>
+        <div class="card" id="sound-status"></div>
+      </div>
+      <footer class="bottombar"><button class="primary" id="sound-next">Next: choose your quote</button></footer>
+    </section>
+
+    <!-- STEP 3: QUOTE -->
+    <section class="screen" data-screen="quote">
+      <header class="topbar">
+        <button class="back" data-go="sound">‹ Back</button>
+        <button class="link" id="surprise">🎲 Surprise me</button>
+      </header>
+      <div class="scroll">
+        <div class="step-head">
+          <span class="step">STEP 3 OF 3</span>
+          <h2>Say something</h2>
+          <p>Pick a line or write your own. Add a punchline and it drops on the beat.</p>
+        </div>
+
+        <div class="card" id="own-card">
+          <b>Write your own</b>
+          <textarea id="own-text" rows="2" placeholder="me when…" maxlength="160"></textarea>
+          <input id="own-punch" placeholder="Punchline (optional, appears on the drop)" maxlength="120">
+          <button class="small" id="own-use" disabled>Use my quote</button>
+        </div>
+
+        <div class="card" id="ai-card">
+          <b>✨ AI ideas <small class="muted">free</small></b>
+          <div class="chips" id="ai-vibes"></div>
+          <input id="ai-topic" placeholder="Topic (optional): gym, school, coffee…" maxlength="80">
+          <button class="small" id="ai-go">Generate ideas</button>
+          <div class="quote-list" id="ai-results"></div>
+        </div>
+
+        <div class="chips" id="categories"></div>
+        <div class="quote-list" id="quote-list"></div>
+      </div>
+      <footer class="bottombar"><button class="primary" id="quote-next" disabled>Next: preview your edit</button></footer>
+    </section>
+
+    <!-- EDITOR -->
+    <section class="screen" data-screen="editor">
+      <header class="topbar">
+        <button class="back" data-go="quote">‹ Back</button>
+        <span class="topbar-title" id="edit-info"></span>
+      </header>
+      <div class="editor">
+        <div class="stage" id="stage">
+          <canvas id="canvas"></canvas>
+          <button class="play-overlay" id="play-overlay" aria-label="Play">▶</button>
+        </div>
+        <div class="controls">
+          <div class="segmented" data-bind="length">
+            <button data-value="15" class="on">15s</button>
+            <button data-value="30">30s</button>
+            <button data-value="45">45s</button>
+          </div>
+          <div class="segmented" data-bind="pace">
+            <button data-value="chill">Chill</button>
+            <button data-value="steady" class="on">Steady</button>
+            <button data-value="hype">Hype</button>
+          </div>
+          <div class="selects">
+            <label><span>Look</span><select data-style="look"></select></label>
+            <label><span>Font</span><select data-style="font"></select></label>
+            <label><span>Place</span><select data-style="position"></select></label>
+            <label><span>Motion</span><select data-style="animation"></select></label>
+          </div>
+          <div class="row">
+            <button class="secondary" id="remix">🔀 Remix</button>
+            <button class="primary" id="export">Export</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- EXPORT SHEET -->
+    <div class="sheet-backdrop" id="export-sheet" hidden>
+      <div class="sheet">
+        <div id="export-progress">
+          <h3>Rendering your edit…</h3>
+          <div class="bar"><div class="bar-fill" id="export-bar"></div></div>
+          <p class="muted" id="export-pct">0%</p>
+          <p class="muted small-print">Keep stylr open on screen until it finishes. It records in real time, so a 15s edit takes about 15s.</p>
+        </div>
+        <div id="export-done" hidden>
+          <h3>Your edit is ready 🎉</h3>
+          <button class="primary" id="share">Save to Photos / Share</button>
+          <a class="secondary as-button" id="download" download>Download file</a>
+          <p class="muted small-print">On the share sheet, tap <b>Save Video</b> to put it in Photos, or pick TikTok/Instagram to post directly.</p>
+          <div class="row">
+            <button class="secondary" id="keep-editing">Keep editing</button>
+            <button class="secondary" id="new-edit">New edit</button>
+          </div>
+        </div>
+        <div id="export-error" hidden>
+          <h3>Export didn't finish</h3>
+          <p class="muted" id="export-error-text"></p>
+          <button class="secondary" id="export-close">Back to editor</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" hidden></div>
+  </div>
+
+  <!-- Clip videos live here: visible to the browser (so iOS keeps decoding them) but not to you. -->
+  <div class="video-pool" id="video-pool" aria-hidden="true"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

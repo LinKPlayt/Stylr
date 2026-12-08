@@ -3,178 +3,114 @@
 > **stylr** turns your own clips into beat-synced, 15–45 second vertical edits with a
 > relatable quote or funny thought on screen, ready to post to TikTok, Reels and Shorts.
 
----
+## Ground rules
+- **Completely free** to run and to use. Only free services, with allowances far above our needs.
+- **iPhone only, no computer.** It's a web app opened in Safari and added to the Home Screen.
+- **Hosted on Cloudflare Pages** (free: unlimited bandwidth and requests for static sites).
+- **Private by design.** Videos and music are processed on the phone and never uploaded.
 
-## 1. The product in one sentence
+## 1. The product
+Pick a few videos of yourself → pick a sound → pick (or write, or generate) a quote →
+stylr cuts the footage on the beat, overlays the text in a native-looking style, and exports
+a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 
-Pick a few videos of yourself → pick a sound → pick (or write) a quote → stylr cuts the
-footage on the beat, overlays the text in a native-looking style, and exports a
-1080×1920 video you can post in seconds.
-
-### Who it's for
-Creators who want a steady stream of "aesthetic B-roll + text" posts: the "me walking
-in slow-mo with a relatable caption" format. They have plenty of footage of
-themselves, but editing in CapCut takes 20+ minutes per post.
-
-### What makes the format go viral (and how stylr supports it)
 | Viral ingredient | How stylr handles it |
 |---|---|
-| Hook in the first second | Quote is on screen from frame 1; opening shot is held longer so it can be read |
+| Hook in the first second | Quote on screen from frame 1; opening shot held longer so it can be read |
 | Rhythm / satisfying cuts | On-device beat detection; every cut lands on a beat |
-| Relatability | Curated quote library + "write your own" + (later) AI-generated lines |
-| Setup → payoff | Two-part quotes: the punchline appears on a downbeat partway through |
-| Rewatches / loops | Edit length snaps to a beat so the loop is seamless |
-| Native look | TikTok-style text (outline / shadow / boxed), kept clear of the app's UI zones |
-| Trending audio | "No sound" mode: cut to a BPM grid, then add the trending sound inside TikTok |
+| Relatability | Curated library + write-your-own + free AI ideas |
+| Setup → payoff | Two-part quotes: the punchline appears on a downbeat |
+| Rewatches / loops | Length snaps to a beat so the loop is seamless |
+| Native look | TikTok-style text, kept clear of the app's UI zones |
+| Trending audio | "No sound" mode: cut to a BPM grid, add the trending sound in TikTok |
 
----
+## 2. The free stack
 
-## 2. Tech decisions
-
-| Area | Choice | Why |
+| Need | Free solution | Free allowance vs. our use |
 |---|---|---|
-| Platform | Native iOS, **SwiftUI**, iOS 17+ | Best video performance, Photos access, `@Observable` |
-| Video engine | **AVFoundation** (`AVMutableComposition`, `AVVideoComposition`, `AVAssetExportSession`) | Hardware accelerated, on-device, free |
-| Text burn-in | `AVVideoCompositionCoreAnimationTool` + pre-rendered text images | Same image in preview and export, so what you see is what you get |
-| Beat detection | Custom on-device DSP (spectral flux → autocorrelation tempo → dynamic-programming beat tracker) | Private, offline, no per-use cost |
-| Project file | **XcodeGen** (`project.yml`) | Readable diffs, no merge conflicts in `.pbxproj` |
-| Backend (later) | Lightweight serverless API | Only needed for AI quotes, accounts, templates |
+| Hosting | Cloudflare Pages | Unlimited static requests & bandwidth, 500 deploys/month |
+| AI quote ideas | Cloudflare Workers AI (Llama 3.1 8B) via a Pages Function | 10,000 neurons/day ≈ ~1,000 requests/day; Pages Functions: 100,000 requests/day. Free plan never bills; it just stops for the day |
+| Video editing | The phone's own browser: Canvas + `MediaRecorder` | Unlimited, on-device |
+| Beat detection | Our own JavaScript DSP | Unlimited, on-device |
+| Installing | "Add to Home Screen" (PWA) | No App Store, no $99/yr developer account |
 
-Everything in the MVP runs **on the phone**. No server, no upload, no cost per edit.
-
----
-
-## 3. Architecture (what's in the repo today)
+## 3. Architecture
 
 ```
-Stylr/
-├── App/
-│   ├── StylrApp.swift        App entry, navigation (Home → Clips → Sound → Quote → Editor)
-│   ├── EditorModel.swift     All edit state + actions (import, analyze, rebuild, export)
-│   └── Theme.swift           Colors, gradient, primary button
-├── Models/
-│   ├── EditOptions.swift     EditLength (15/30/45), CutPace, TextStyle & options
-│   ├── Quote.swift           Quote + categories (supports setup/punchline)
-│   └── Media.swift           VideoClip, SoundTrack, errors
-├── Services/
-│   ├── AudioDecoder.swift    Any audio/video file → mono 11 kHz samples
-│   ├── FFT.swift             Small radix-2 FFT
-│   ├── BeatDetector.swift    Tempo, beat times, downbeats, per-beat energy
-│   ├── BeatAnalysis.swift    Beat map + "best 15/30/45s section of the song" picker
-│   ├── EditPlanner.swift     Beats + clips → edit decision list (deterministic per seed)
-│   ├── QuoteLibrary.swift    Bundled quotes
-│   └── MediaImport.swift     Photos picker import, save to Photos, tap tempo
-├── Rendering/
-│   ├── VideoComposer.swift   EditPlan → AVComposition (9:16 aspect-fill) → MP4 export
-│   ├── QuoteRenderer.swift   Text → image, layout, TextMotion (pulse/pop) shared by preview+export
-│   └── PreviewPlayer.swift   Looping AVPlayer + playhead clock for the overlay
-├── Views/                    SwiftUI screens
-└── Resources/Quotes.json     42 original starter quotes
-StylrTests/                   Beat detector + planner unit tests
+ Photos clips ─► <video> elements ─┐
+                                   ├─► planner.js ─► EditPlan ─► engine.js ──► <canvas> preview
+ Song / video sound ─► decodeAudio ─► beat.js ─┘                    │  (video frame + quote, 30fps)
+                                                                     ▼
+ Quote + style ─► text.js (rendered once) ─────────────► MediaRecorder(canvas + music) ─► MP4
+                                                                     ▼
+                                                     Share sheet → Save Video / TikTok / Instagram
+ AI ideas: app ─► /api/quotes (Pages Function) ─► Workers AI (free) ─► falls back to built-in quotes
 ```
 
-### The pipeline
-```
- Photos clips ─┐
-               ├─► EditPlanner ──► EditPlan ──► VideoComposer.build ──► AVPlayer preview
- Song ─► AudioDecoder ─► BeatDetector ─► BeatAnalysis ┘                  │   + SwiftUI text overlay
-                                                                          ▼
- Quote + TextStyle ─► QuoteRenderer ─► QuoteOverlay ───────────► VideoComposer.export ─► MP4 ─► Photos / Share
-```
-
-Key design rules:
-- **Planning is pure and deterministic.** `EditPlanner` has no AVFoundation dependency,
-  is fully unit tested, and the same seed always gives the same edit. "Remix" = new seed.
-- **Preview and export share their math.** Text animation is a pure function of time
-  (`TextMotion`), sampled at 30fps for export, so the post matches the preview.
-- **Never block the main thread.** Audio analysis runs in a detached task; building a
-  composition is metadata-only and fast.
-
----
+- **beat.js**: spectral-flux onsets → autocorrelation tempo (biased to ~120 BPM) →
+  dynamic-programming beat tracker → downbeats from kick-drum energy → loudest section picker.
+- **planner.js**: pure and deterministic (same seed = same edit; Remix = new seed). Cuts on
+  beats, held hook shot, no clip twice in a row, slow-mo for short clips, punchline reveal
+  on a downbeat.
+- **engine.js**: real-time playback. Each shot's video is pre-seeked during the previous
+  shot so cuts are instant; the music's audio clock drives timing so video and sound stay
+  in sync. Export = the same playback, recorded.
+- **Tests**: 18 automated tests (beat detection, planner, AI endpoint), plus a full
+  browser run-through (import → analyze → quote → preview → export, with every exported
+  shot checked against the plan).
 
 ## 4. Roadmap
 
-### Phase 0: Foundation ✅ (this commit)
-- [x] Project scaffold (SwiftUI, XcodeGen, iOS 17)
-- [x] Import up to 20 clips from Photos (no permission prompt needed)
-- [x] Sound: import a song from Files, pull audio from a video, or "no sound" + BPM / tap tempo
-- [x] On-device beat + downbeat detection; auto-picks the most energetic section of the song
-- [x] Beat-synced planner: Chill / Steady / Hype cut pace, longer hook shot, slow-mo for short clips
-- [x] 15 / 30 / 45s lengths that end on a beat (clean loops)
-- [x] Quote library (6 categories, setup + punchline format) + write-your-own
-- [x] Text looks (outline / shadow / boxed), 4 fonts, 3 safe positions, beat-pulse & pop-in motion
-- [x] Live looping preview with in-sync text overlay
-- [x] 1080×1920 30fps MP4 export → save to Photos / share sheet
-- [x] Unit tests for the beat detector and planner
+### Phase 0: Foundation ✅
+- [x] Web app (PWA) with Home Screen install and offline support
+- [x] Clip import from Photos, song/video-sound import, "No sound" with tap tempo
+- [x] Beat & downbeat detection, auto "best part of the song"
+- [x] Beat-synced planner: Chill/Steady/Hype, 15/30/45s, seamless loops, Remix
+- [x] Quotes: library, write-your-own, two-part punchlines, free AI ideas
+- [x] Text looks, fonts, safe positions, beat-pulse/pop-in
+- [x] Live preview + 1080×1920 export → Save to Photos / share to TikTok/IG
+- [x] Cloudflare Pages config, automated tests
 
-### Phase 1: MVP polish → TestFlight (≈2–3 weeks)
-- [ ] Run on device; tune beat detection against 20–30 real songs (hip-hop, pop, EDM, R&B)
-- [ ] Onboarding (3 screens) + sample clips so first-time users can try it instantly
-- [ ] Safe-zone overlay toggle in the editor (shows where TikTok/IG UI will cover)
-- [ ] Trim the song start manually (drag waveform) in addition to auto "best part"
-- [ ] Drag to reposition text; text size slider; text color presets
-- [ ] Drafts: save/restore projects (SwiftData) and copy clips into app storage
-- [ ] Haptics on beat during preview; polish animations and empty states
-- [ ] Error handling for iCloud-only videos, HDR/Dolby Vision clips, very long clips
-- [ ] App icon, launch screen, App Store screenshots
-- [ ] TestFlight build to 10–20 creators; collect feedback
+### Phase 1: Real-phone polish (next)
+- [ ] Test on a few iPhones (iOS 16/17/18) with real clips and songs; tune beat detection
+- [ ] Safe-zone overlay toggle (shows where TikTok's buttons/caption will sit)
+- [ ] Drag to reposition the quote; text size slider; color presets
+- [ ] Manually nudge the song start (waveform scrubber)
+- [ ] Save drafts on the phone (IndexedDB) so an edit survives closing the app
+- [ ] Onboarding with sample clips so new users can try it in 10 seconds
+- [ ] Export quality option (720p for older phones)
 
-### Phase 2: Smart editing (the "wow" features)
-- [ ] **Subject-aware crop:** Vision person/face detection keeps you centered when
-      cropping landscape clips to 9:16
-- [ ] **Best-moment picker:** score each second of footage (motion, faces, sharpness,
-      exposure) and use the best parts instead of random ranges
-- [ ] **Energy-matched pacing:** slower cuts in verses, faster cuts in the chorus/drop
-- [ ] **Beat effects:** zoom punch, flash, shake, RGB split, speed ramps, landing on beats
-- [ ] Transitions on downbeats (whip, zoom, fade-through-white)
-- [ ] Performance: move FFT to Accelerate/vDSP; render effects with a custom Metal compositor
-- [ ] Optional: keep original clip audio (voice) mixed under the music
+### Phase 2: Smart editing
+- [ ] Beat effects: zoom punch, flash, shake, speed ramps on downbeats
+- [ ] Faster cuts in the chorus, slower in verses (energy-matched pacing)
+- [ ] Best-moment picker: skip blurry/dark/static parts of clips (on-device frame analysis)
+- [ ] Keep the face centered when cropping landscape clips (on-device face detection)
+- [ ] Optional: mix the clips' original audio (voice) under the music
 
 ### Phase 3: Content engine
-- [ ] **AI quote generator:** pick a vibe (funny / deep / savage / wholesome) + topic,
-      get 10 fresh lines. Use a backend proxy to an LLM API; never ship API keys in the app
-- [ ] Viral text formats as templates: "POV:", "me when…", "nobody: / me:",
-      "things that just make sense", "red flags / green flags", list reveals
-- [ ] Word-by-word / line-by-line text reveals timed to beats
-- [ ] Auto caption + hashtag suggestions for the post itself
-- [ ] Weekly refreshed quote packs (pulled from backend, no app update needed)
+- [ ] Viral text templates: "POV:", "me when…", "nobody: / me:", list reveals
+- [ ] Word-by-word / line-by-line reveals timed to beats
+- [ ] AI caption + hashtag suggestions for the post (same free Workers AI)
+- [ ] Batch mode: "make 5 edits" from the same clips with different quotes
 
-### Phase 4: Growth & monetization
-- [ ] Direct share to TikTok (TikTok OpenSDK Share Kit) and Instagram Reels
-- [ ] Batch mode: "make me 5 edits" from the same clips with different quotes
-- [ ] Templates gallery / trending formats feed
-- [ ] Freemium with StoreKit 2: free = 3 exports/day + small "made with stylr" watermark;
-      **stylr Pro** = unlimited, no watermark, AI quotes, premium effects/fonts
-- [ ] Analytics (privacy-friendly) on funnel: import → export → share
-- [ ] Referral: "remove watermark for a week when a friend joins"
+### Phase 4: Growth (still free)
+- [ ] Shareable template links ("use this format")
+- [ ] Privacy-friendly usage stats via Cloudflare Web Analytics (free)
+- [ ] Custom domain (optional, about $10/yr; the only possible cost, and not needed)
 
----
+## 5. Known limits & risks
 
-## 5. Music & licensing (important)
-
-- Apple Music / Spotify tracks are DRM-protected and **cannot** be put into exported
-  videos. Commercial songs can't be bundled in the app either.
-- MVP approach (already built):
-  1. **User-imported audio** (Files or audio pulled from their own video). The user is
-     responsible for the rights, the same model CapCut and InShot use.
-  2. **"No sound" mode:** export silent, cut on a BPM grid, then add the trending sound
-     inside TikTok/IG, which handles licensing. This is often the *best* option for
-     reach, because trending sounds get boosted.
-- Later: license a royalty-free catalog (e.g. Epidemic Sound / Artlist partner APIs) for
-  built-in "stylr sounds", each with pre-computed beat maps.
-
-## 6. Risks & mitigations
-
-| Risk | Mitigation |
+| Limit | Mitigation |
 |---|---|
-| Beat detection misses on some genres | Tap-tempo/BPM fallback exists; tune with a real-song test set; allow manual nudge |
-| Export slow on older iPhones | 30fps H.264, preset export; Metal compositor in Phase 2 |
-| Rotated / HDR / variable-frame-rate clips render oddly | Orientation handled via `preferredTransform`; add HDR→SDR tone mapping + device tests in Phase 1 |
-| Quotes feel generic | Write-your-own + AI generator + fresh packs |
-| App Store rejection (user content, music) | No bundled copyrighted music; clear permission strings; no account needed for MVP |
+| Export is real-time (a 45s edit takes about 45s) and the screen must stay on | Progress bar, screen wake lock, clear "keep stylr open" message |
+| Safari stops rendering if you switch apps mid-export | Export is cancelled cleanly with a message; just tap Export again |
+| Apple Music/Spotify songs can't be imported (protected) | "No sound" + trending sound in TikTok; or songs/voiceovers you own |
+| Older iPhones may drop frames at 1080p | Add a 720p export option (Phase 1) |
+| HDR iPhone clips can look slightly flatter after export | Browser tone-maps; acceptable for social, revisit if users notice |
+| Free AI allowance runs out | Automatic fallback to built-in quotes; resets daily |
 
-## 7. Definition of done for v1.0 (App Store)
-1. A first-time user goes from opening the app to a saved video in **under 60 seconds**.
+## 6. Definition of done for v1.0
+1. A first-time user goes from opening the link to a saved video in **under 60 seconds**.
 2. Cuts are audibly on beat for ≥ 90% of a 30-song test set.
-3. Export of a 45s edit takes < 15s on an iPhone 12.
-4. No crashes in TestFlight for a week with 20+ testers.
+3. Works on iPhones running iOS 16+ in Safari and as a Home Screen app.
+4. $0 running cost.
