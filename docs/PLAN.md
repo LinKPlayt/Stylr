@@ -71,6 +71,8 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 - [x] Live preview + 1080×1920 export → Save to Photos / share to TikTok/IG
 - [x] Cloudflare Pages config, automated tests
 - [x] Live at https://stylr-app.pages.dev
+- [x] Song search (any song, 30s previews looped on the beat), any audio file, sound from video
+- [x] Robust iPhone video import, clip reordering
 
 ### Phase 1: Real-phone polish (next)
 - [ ] Test on a few iPhones (iOS 16/17/18) with real clips and songs; tune beat detection
@@ -89,9 +91,10 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 - [ ] Optional: mix the clips' original audio (voice) under the music
 
 ### Phase 3: Content engine
-- [ ] Viral text templates: "POV:", "me when…", "nobody: / me:", list reveals
-- [x] Line-by-line reveals timed to beats (word-by-word still to do)
+- [x] Viral text templates: "POV:", "me when…", "nobody: / me:", list reveals
+- [x] Word-by-word and line-by-line reveals timed to beats
 - [x] AI caption + hashtag suggestions for the post (same free Workers AI)
+- [x] "Make another version" (remix + export) after each export
 - [ ] Batch mode: "make 5 edits" from the same clips with different quotes
 
 ### Phase 4: Growth (still free)
@@ -105,7 +108,8 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 |---|---|
 | Export is real-time (a 45s edit takes about 45s) and the screen must stay on | Progress bar, screen wake lock, clear "keep stylr open" message |
 | Safari stops rendering if you switch apps mid-export | Export is cancelled cleanly with a message; just tap Export again |
-| Apple Music/Spotify songs can't be imported (protected) | "No sound" + trending sound in TikTok; or songs/voiceovers you own |
+| Apple Music/Spotify app songs are DRM-locked | Song search with free 30s previews (looped on the beat), any audio file, or sound from any video |
+| iOS Safari blob-URL video bugs (events not firing, no frames after load()) | Three loading strategies (blob URL, service-worker range server, srcObject) + MP4/MOV header parsing; clips kept even before the first frame decodes |
 | Older iPhones may drop frames at 1080p | 720p export option (More tab) |
 | HDR iPhone clips can look slightly flatter after export | Browser tone-maps; acceptable for social, revisit if users notice |
 | Free AI allowance runs out | Automatic fallback to built-in quotes and offline captions; resets daily |

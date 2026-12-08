@@ -11,7 +11,7 @@ export const STYLE_OPTIONS = {
   color: { white: 'White', yellow: 'Yellow', pink: 'Pink', black: 'Black' },
   textCase: { asis: 'As typed', lower: 'lowercase', upper: 'UPPERCASE' },
   position: { top: 'Top', center: 'Center', lower: 'Lower', custom: 'Custom' },
-  animation: { pulse: 'Beat pulse', lines: 'Line by line', popIn: 'Pop in', none: 'Static' },
+  animation: { pulse: 'Beat pulse', words: 'Word by word', lines: 'Line by line', popIn: 'Pop in', none: 'Static' },
 };
 
 // Kept clear of TikTok/Reels UI: top bar, right-side buttons, bottom caption.
@@ -59,6 +59,21 @@ function wrap(ctx, paragraph, maxWidth) {
   return lines;
 }
 
+/** Greedy wrap, then narrowed as far as possible without adding lines (no lonely last word). */
+function wrapBalanced(ctx, paragraph, maxWidth) {
+  const lines = wrap(ctx, paragraph, maxWidth);
+  if (lines.length < 2) return lines;
+  let lo = maxWidth * 0.4, hi = maxWidth;
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) / 2;
+    if (wrap(ctx, paragraph, mid).length === lines.length) hi = mid;
+    else lo = mid;
+  }
+  return wrap(ctx, paragraph, hi);
+}
+
+export const wordCount = (text) => text.split(/\s+/).filter(Boolean).length;
+
 /**
  * Lays out blocks of text (block 0 = quote, block 1 = punchline) separated by a blank line.
  * Returns wrapped lines tagged with their block, plus measurements.
@@ -76,7 +91,7 @@ export function layoutText(blocks, style, width = CANVAS_W) {
   blocks.forEach((block, b) => {
     if (b > 0) lines.push({ text: '', block: b, para: -1 });
     for (const paragraph of block.split('\n')) {
-      for (const text of wrap(ctx, paragraph, width * 0.82)) lines.push({ text, block: b, para });
+      for (const text of wrapBalanced(ctx, paragraph, width * 0.82)) lines.push({ text, block: b, para });
       para++;
     }
   });
@@ -98,8 +113,11 @@ function roundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-/** Renders the first `visible` lines of a layout. Every stage has the same size. */
-export function renderStage(layout, style, visible = Infinity) {
+/**
+ * Renders the first `visible` lines of a layout (and only the first `words` words, for the
+ * word-by-word reveal). Every stage has the same size, and words never shift as more appear.
+ */
+export function renderStage(layout, style, visible = Infinity, words = Infinity) {
   const { lines, size, padding, lineHeight, width, height } = layout;
   const colors = COLORS[style.color] ?? COLORS.white;
   const canvas = document.createElement('canvas');
@@ -121,10 +139,20 @@ export function renderStage(layout, style, visible = Infinity) {
     ctx.fill();
   }
 
+  let wordsLeft = words;
   for (let i = 0; i < shown; i++) {
-    const { text } = lines[i];
+    let { text } = lines[i];
     if (!text) continue;
-    const x = width / 2;
+    if (wordsLeft <= 0) break;
+    let x = width / 2;
+    const all = text.split(/\s+/).filter(Boolean);
+    if (all.length > wordsLeft) {
+      // Part of this line: draw it where it sits in the finished line.
+      x = width / 2 - ctx.measureText(text).width / 2;
+      text = all.slice(0, wordsLeft).join(' ');
+      ctx.textAlign = 'left';
+    }
+    wordsLeft -= all.length;
     const y = padding + (i + 0.5) * lineHeight;
     ctx.save();
     if (style.look === 'outline') {
@@ -142,13 +170,43 @@ export function renderStage(layout, style, visible = Infinity) {
     }
     ctx.fillText(text, x, y);
     ctx.restore();
+    ctx.textAlign = 'center';
   }
   return canvas;
 }
 
 /** When each stage of the text appears. Pure: depends only on line structure and timing. */
+const MAX_WORD_STAGES = 40;
+
 export function stageSchedule(lines, { animation, hasPunchline, revealTime, beatTimes = [], duration = Infinity }) {
   const all = lines.length;
+  const totalWords = lines.reduce((n, l) => n + wordCount(l.text), 0);
+  if (animation === 'words' && totalWords > 0 && totalWords <= MAX_WORD_STAGES) {
+    // One word per beat (two per beat for long quotes); the punchline waits for its drop.
+    const lineOfWord = [];
+    const punchStart = lines.reduce((n, l) => n + (l.block === 0 ? wordCount(l.text) : 0), 0);
+    lines.forEach((l, i) => { for (let k = 0; k < wordCount(l.text); k++) lineOfWord.push(i); });
+    const beats = beatTimes.filter((t) => t < duration - 0.5);
+    const grid = [];
+    for (let i = 0; i < beats.length; i++) {
+      grid.push(beats[i]);
+      if (totalWords > 16 && i + 1 < beats.length) grid.push((beats[i] + beats[i + 1]) / 2);
+    }
+    if (!grid.length || grid[0] > 0.05) grid.unshift(0);
+    const stages = [];
+    let g = 0;
+    let lastTime = -1;
+    for (let w = 0; w < totalWords; w++) {
+      if (hasPunchline && revealTime != null && w === punchStart) {
+        while (g < grid.length && grid[g] < revealTime - 1e-6) g++;
+      }
+      const time = g < grid.length ? grid[g] : lastTime + 0.25;
+      g++;
+      lastTime = time;
+      stages.push({ time, visible: lineOfWord[w] + 1, words: w + 1 });
+    }
+    return stages;
+  }
   if (animation === 'lines') {
     // Reveal each line as typed (a wrapped sentence stays together). A single long sentence
     // falls back to revealing one wrapped line at a time.
@@ -190,7 +248,7 @@ export function buildOverlay(quote, style, timing = {}) {
   if (punchline) blocks.push(applyCase(punchline, style.textCase));
   const layout = layoutText(blocks, style);
   const schedule = stageSchedule(layout.lines, { ...timing, animation: style.animation, hasPunchline: Boolean(punchline) });
-  const stages = schedule.map(({ time, visible }) => ({ time, image: renderStage(layout, style, visible) }));
+  const stages = schedule.map(({ time, visible, words }) => ({ time, image: renderStage(layout, style, visible, words) }));
   const overlay = { stages, frame: { x: (CANVAS_W - layout.width) / 2, y: 0, w: layout.width, h: layout.height } };
   moveOverlay(overlay, style.y ?? POSITION_Y[style.position] ?? POSITION_Y.center);
   return overlay;

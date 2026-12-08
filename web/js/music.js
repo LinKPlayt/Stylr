@@ -1,0 +1,57 @@
+// Song search (free 30-second previews from iTunes, with Deezer as a backup) and sound files.
+
+async function getJson(path) {
+  const response = await fetch(path, { headers: { accept: 'application/json' } });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'Song search isn’t available right now.');
+  return data;
+}
+
+/** @returns {Promise<{id,title,artist,album,artwork,preview,explicit}[]>} */
+export async function searchSongs(query) {
+  const q = query.trim();
+  if (q.length < 2) return [];
+  const data = await getJson(`api/music/search?q=${encodeURIComponent(q)}`);
+  return Array.isArray(data.results) ? data.results : [];
+}
+
+/** Downloads a song preview (through our server, so its beat can be read). */
+export async function fetchPreview(song) {
+  const response = await fetch(`api/music/preview?src=${encodeURIComponent(song.preview)}`);
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || 'Couldn’t load that song. Try another one.');
+  }
+  const blob = await response.blob();
+  if (blob.size < 1000) throw new Error('That song preview is empty. Try another one.');
+  return blob;
+}
+
+// File types iOS Files / Safari can decode (any music you have as a file works).
+export const SOUND_ACCEPT = [
+  'audio/*', 'video/*',
+  '.mp3', '.m4a', '.aac', '.wav', '.aif', '.aiff', '.caf', '.flac', '.ogg', '.oga', '.opus', '.weba', '.alac', '.amr',
+  '.mp4', '.mov', '.m4v', '.webm', '.3gp',
+].join(',');
+
+export const MAX_SOUND_BYTES = 300 * 1024 * 1024;
+
+/** One shared <audio> for tapping ▶ on a search result. */
+let previewAudio = null;
+let previewId = null;
+export function togglePreview(song, onChange) {
+  previewAudio ??= Object.assign(new Audio(), { preload: 'none' });
+  previewAudio.onended = previewAudio.onpause = () => { previewId = null; onChange?.(null); };
+  if (previewId === song.id && !previewAudio.paused) {
+    previewAudio.pause();
+    return;
+  }
+  previewAudio.src = song.preview; // playback needs no cross-origin access
+  previewAudio.play()
+    .then(() => { previewId = song.id; onChange?.(song.id); })
+    .catch(() => { previewId = null; onChange?.(null); });
+}
+
+export function stopPreview() {
+  if (previewAudio && !previewAudio.paused) previewAudio.pause();
+}

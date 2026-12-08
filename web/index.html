@@ -52,11 +52,12 @@
         </div>
         <div class="clip-grid" id="clip-grid">
           <label class="clip-add">
-            <input type="file" id="clip-input" accept="video/*" multiple hidden>
+            <input type="file" id="clip-input" accept="video/*,.mov,.mp4,.m4v" multiple hidden>
             <span class="plus">+</span><span>Add</span>
           </label>
         </div>
         <p class="muted center" id="clip-status"></p>
+        <p class="muted center small-print" id="clip-hint" hidden>Tap a clip to move it. Choose “As added” in the editor to keep this order.</p>
       </div>
       <footer class="bottombar"><button class="primary" id="clips-next" disabled>Next: pick a sound</button></footer>
     </section>
@@ -70,19 +71,27 @@
           <h2>Pick a sound</h2>
           <p>stylr finds the beat and cuts your clips right on it.</p>
         </div>
+        <div class="card search-card">
+          <form id="song-search" class="search-row" autocomplete="off">
+            <input type="search" id="song-query" placeholder="🔎 Search any song or artist" enterkeyhint="search" maxlength="80">
+            <button class="small" type="submit">Search</button>
+          </form>
+          <div id="song-results" class="song-results"></div>
+          <small class="muted" id="song-search-note">Uses each song’s 30-second preview, looped on the beat for longer edits.</small>
+        </div>
         <label class="option" id="opt-song">
-          <input type="file" id="song-input" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden>
+          <input type="file" id="song-input" hidden>
           <span class="option-icon">🎵</span>
-          <span class="option-text"><b>Import a song</b><small>MP3, M4A or WAV from Files</small></span>
+          <span class="option-text"><b>Import a song file</b><small>Any audio from Files: MP3, M4A, WAV, AIFF, FLAC…</small></span>
         </label>
         <label class="option" id="opt-video">
-          <input type="file" id="sound-video-input" accept="video/*" hidden>
+          <input type="file" id="sound-video-input" accept="video/*,.mov,.mp4,.m4v,.webm" hidden>
           <span class="option-icon">🎬</span>
-          <span class="option-text"><b>Use sound from a video</b><small>Pull the audio out of any video</small></span>
+          <span class="option-text"><b>Use sound from a video</b><small>A saved TikTok/Reel, a screen recording, any video</small></span>
         </label>
         <button class="option" id="opt-none">
           <span class="option-icon">🔇</span>
-          <span class="option-text"><b>No sound, I'll add a trending one</b><small>Cut to a beat now, add the sound in TikTok or Reels</small></span>
+          <span class="option-text"><b>No sound, I'll add one in the app</b><small>Cut to a beat now, add the sound in TikTok or Reels</small></span>
         </button>
         <div class="card" id="sound-status"></div>
       </div>
@@ -104,6 +113,7 @@
 
         <div class="card" id="own-card">
           <b>Write your own</b>
+          <div class="templates" id="templates"></div>
           <textarea id="own-text" rows="2" placeholder="me when…" maxlength="160"></textarea>
           <input id="own-punch" placeholder="Punchline (optional, appears on the drop)" maxlength="120">
           <button class="small" id="own-use" disabled>Use my quote</button>
@@ -136,6 +146,7 @@
         <div class="stage" id="stage">
           <canvas id="canvas"></canvas>
           <button class="play-overlay" id="play-overlay" aria-label="Play">▶</button>
+          <div class="stage-loading" id="stage-loading" hidden><span class="spinner"></span>Loading clips…</div>
         </div>
         <div class="timeline" id="timeline"><div class="timeline-fill" id="timeline-fill"></div></div>
         <div class="controls">
@@ -203,7 +214,7 @@
     <div class="sheet-backdrop" id="export-sheet" hidden>
       <div class="sheet">
         <div id="export-progress">
-          <h3>Rendering your edit…</h3>
+          <h3 id="export-title">Rendering your edit…</h3>
           <div class="bar"><div class="bar-fill" id="export-bar"></div></div>
           <p class="muted" id="export-pct">0%</p>
           <p class="muted small-print">Keep stylr open on screen until it finishes. It records in real time, so a 15s edit takes about 15s.</p>
@@ -218,6 +229,7 @@
             <div id="caption-list" class="caption-list"></div>
             <p class="muted small-print">Tap a caption to copy it with the hashtags, then paste it when you post.</p>
           </div>
+          <button class="secondary" id="remix-export">🔀 Make another version</button>
           <div class="row">
             <button class="secondary" id="keep-editing">Keep editing</button>
             <button class="secondary" id="new-edit">New edit</button>

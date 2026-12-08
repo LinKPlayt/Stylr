@@ -82,6 +82,13 @@ button:disabled { opacity: 0.35; cursor: default; }
 .clip-add .plus { font-size: 34px; line-height: 1; }
 .clip { background: #000 center / cover no-repeat; }
 .clip .dur { position: absolute; left: 6px; bottom: 6px; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(0, 0, 0, 0.6); }
+.clip.nothumb { background: linear-gradient(160deg, #2a1838, #121018); }
+.clip.picked { outline: 3px solid var(--pink); outline-offset: -3px; }
+.clip .film { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 30px; opacity: 0.7; }
+.clip .num { position: absolute; left: 6px; top: 6px; min-width: 22px; height: 22px; border-radius: 11px; background: rgba(0, 0, 0, 0.6); font-size: 12px; font-weight: 800; line-height: 22px; text-align: center; }
+.clip .move { position: absolute; left: 0; right: 0; bottom: 30px; display: flex; justify-content: center; gap: 10px; }
+.clip .move button { width: 38px; height: 38px; border-radius: 50%; background: rgba(0, 0, 0, 0.7); color: #fff; font-size: 24px; line-height: 36px; }
+.clip .move button:disabled { opacity: 0.3; }
 .clip .remove { position: absolute; top: 5px; right: 5px; width: 26px; height: 26px; border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 14px; line-height: 26px; }
 
 /* Cards & options */
@@ -124,7 +131,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .stage { flex: 1; min-height: 0; position: relative; display: flex; justify-content: center; }
 .stage canvas { height: 100%; max-width: 100%; aspect-ratio: 9 / 16; object-fit: contain; border-radius: 18px; background: #000; }
 .play-overlay {
-  position: absolute; inset: 0; margin: auto; width: 76px; height: 76px; border-radius: 50%;
+  position: absolute; left: 0; right: 0; bottom: 18%; margin: 0 auto; width: 64px; height: 64px; border-radius: 50%;
   background: rgba(0, 0, 0, 0.45); color: #fff; font-size: 30px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   pointer-events: none; /* taps go to the canvas (play/pause), so the text underneath stays draggable */
 }
@@ -191,3 +198,26 @@ button:disabled { opacity: 0.35; cursor: default; }
 .caption { text-align: left; background: rgba(0, 0, 0, 0.3); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
 .caption small { display: block; color: var(--muted); margin-top: 4px; font-size: 12px; }
 .caption.copied { outline: 2px solid var(--pink); }
+
+/* Song search */
+.search-card { gap: 8px; }
+.search-row { display: flex; gap: 8px; }
+.search-row input { flex: 1; min-width: 0; }
+.song-results { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; }
+.song-results:empty { display: none; }
+.song { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); border: 1.5px solid transparent; }
+.song.selected { border-color: var(--pink); }
+.song .art { position: relative; flex: none; width: 48px; height: 48px; border-radius: 8px; overflow: hidden; background: #2a1838; color: #fff; }
+.song .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.song .art span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 16px; background: rgba(0, 0, 0, 0.35); }
+.song .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.song .meta b, .song .meta small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song .meta small { color: var(--muted); }
+.song .e { font-style: normal; font-size: 10px; padding: 0 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.25); vertical-align: 2px; }
+.song .use { flex: none; }
+.row-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.stage-loading { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(0, 0, 0, 0.65); font-size: 13px; font-weight: 600; pointer-events: none; white-space: nowrap; }
+
+.templates { display: flex; flex-wrap: wrap; gap: 6px; }
+.templates button { padding: 6px 11px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); color: var(--text, #fff); font-size: 13px; font-weight: 600; }
+.wave { width: 100%; height: 36px; display: block; }

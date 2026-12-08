@@ -11,16 +11,18 @@ no accounts, no cost. Your videos never leave your phone: all editing happens on
 
 **Clips → Sound → Quote → Preview → Export**
 
-- 🎵 Finds the beat of your song and cuts your clips right on it (it also picks the most energetic part of the song, or drag to choose your own start, snapped to a downbeat)
+- 🔎 **Any song:** search millions of songs by name or artist (free 30-second previews, looped on the beat to fill 45s edits), import any audio file, or take the sound from any video (saved TikToks/Reels, screen recordings)
+- 🎵 Finds the beat of your song and cuts your clips right on it (it also picks the most energetic part, or drag along the song's energy wave to choose your own start, snapped to a downbeat)
 - ✂️ Chill / Steady / Hype cut speed, 15 / 30 / 45 second edits that loop cleanly, shuffled or in the order you added them
 - 💥 Beat effects: zoom punch on every cut, flash or shake on the drop
-- 💬 42 built-in quotes, write your own (multi-line works), ★ save favourites, or get free **AI ideas** (Cloudflare Workers AI)
-- 🥁 Two-part quotes: the punchline pops up on the beat drop; or reveal the text line by line on the beat
+- 💬 42 built-in quotes, viral templates (POV:, me when…, nobody: / me:…), write your own, ★ save favourites, or get free **AI ideas** (Cloudflare Workers AI)
+- 🥁 Two-part quotes: the punchline pops up on the beat drop; or reveal the text word by word or line by line on the beat
 - 🔤 TikTok-style text: outline / shadow / boxed, 4 fonts, colours, size, and drag it anywhere (safe-zone guides keep it clear of TikTok's buttons)
 - 🔇 "No sound" mode: cut to a tempo (tap along), then add a trending sound inside TikTok
 - 📲 Exports a 1080×1920 (or 720p) video → **Save Video** to Photos or share straight to TikTok/Instagram
 - #️⃣ Ready-to-paste caption + hashtags after export (AI-written, with an offline fallback); tap to copy
 - 💾 Your edit autosaves on the phone: close the app and pick up where you left off
+- 🔀 One tap for another version: same clips and text, new cuts, exported again
 
 ---
 
@@ -71,10 +73,12 @@ stylr shows quotes from its built-in library instead.
 ## Using it
 
 1. **New edit** → pick 15, 30 or 45 seconds.
-2. **Add your clips:** pick videos from Photos (3–10 works best, up to 12).
-3. **Pick a sound:** a song from Files, the sound from any video, or *No sound* (tap the
-   tempo, then add a trending sound when you post).
-4. **Pick a quote:** from the library, write your own, or tap **Generate ideas**.
+2. **Add your clips:** pick videos from Photos (3–10 works best, up to 12). Tap a clip to
+   move it earlier or later.
+3. **Pick a sound:** search for any song and tap **Use**, import a song file, take the sound
+   from any video, or *No sound* (tap the tempo, add the sound when you post).
+4. **Pick a quote:** from the library, start from a template, write your own, or tap
+   **Generate ideas**.
 5. **Preview:** tap to play, drag the text to move it. The tabs change cuts & effects, text
    style, the song's start point, and export quality. **Remix** re-cuts the same clips a new way.
 6. **Export:** keep stylr open on screen while it renders (it records in real time, so a
@@ -82,9 +86,14 @@ stylr shows quotes from its built-in library instead.
 
 ## Good to know
 
-- **Music rights:** songs from Apple Music/Spotify are protected and can't be imported. For
-  the best reach, use *No sound* and add the trending sound inside TikTok/Instagram, which
-  also handles the licensing.
+- **Music:** any song works. Search uses each song's free 30-second preview (from Deezer,
+  with Apple's iTunes previews as a backup). Songs bought or saved as files can be imported in full; songs inside the
+  Apple Music/Spotify apps are locked by those apps, so search for them instead. Platforms
+  may mute or limit posts with copyrighted music; adding the same song as the sound inside
+  TikTok/Instagram avoids that.
+- **Videos won't import?** stylr tries three ways to load each clip (some iOS versions are
+  picky about this), so most iPhone videos work. If one still fails, save it to Photos first
+  or re-record it with the Camera app.
 - Works best in **Safari on iOS 16 or newer**.
 - Very long or 4K/HDR clips work, but short 1080p clips import faster.
 
@@ -98,14 +107,19 @@ web/                 The app (plain HTML/CSS/JavaScript, no build step)
   js/beat.js         Beat & tempo detection
   js/planner.js      Beat-synced edit planner
   js/engine.js       Plays the edit on a canvas and records it (MediaRecorder)
+  js/media.js        Reliable video loading on iPhone (blob URL → service worker → srcObject)
+  js/probe.js        Reads duration/size from MP4/MOV headers
+  js/audio.js        Loops short songs on whole bars
+  js/music.js        Song search + previews
   js/text.js         Quote text rendering and animation
   js/fx.js           Beat effects (zoom / flash / shake)
   js/drafts.js       Autosave (IndexedDB) and saved quotes
   js/quotes.js       Quote library, AI ideas and captions
   quotes.json        Built-in quotes
-  sw.js, manifest    Home Screen app + offline support
+  sw.js, manifest    Home Screen app, offline support, /media/ range server for clips
 functions/api/quotes.js   Free AI quote ideas (Cloudflare Workers AI)
 functions/api/caption.js  Free AI captions + hashtags
+functions/api/music/      Song search (Deezer → iTunes) and preview audio proxy
 lib/ai.js            Shared AI helpers: model fallback, origin check, rate limit
 scripts/build-embedded.mjs  Self-contained deploy build (see "Updating it")
 wrangler.toml        Cloudflare Pages settings

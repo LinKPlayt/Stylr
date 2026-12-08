@@ -56,3 +56,28 @@ test('a single long sentence reveals one wrapped line at a time', () => {
   const s = stageSchedule(l, { animation: 'lines', hasPunchline: false, beatTimes: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4], duration: 15 });
   assert.deepEqual(s.map((x) => x.visible), [1, 2, 3]);
 });
+
+test('word by word: one word per beat, punchline waits for the drop', () => {
+  const lines = [
+    { text: 'me at 3am', block: 0, para: 0 },
+    { text: 'thinking', block: 0, para: 0 },
+    { text: '', block: 1, para: -1 },
+    { text: 'about 2012', block: 1, para: 1 },
+  ];
+  const beats = Array.from({ length: 30 }, (_, i) => i * 0.5);
+  const stages = stageSchedule(lines, { animation: 'words', hasPunchline: true, revealTime: 6, beatTimes: beats, duration: 15 });
+  assert.equal(stages.length, 6);
+  assert.deepEqual(stages.map((s) => s.words), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(stages.slice(0, 4).map((s) => s.time), [0, 0.5, 1, 1.5]);
+  assert.deepEqual(stages.map((s) => s.visible), [1, 1, 1, 2, 4, 4]);
+  assert.equal(stages[4].time, 6); // first punchline word on the drop
+  assert.equal(stages[5].time, 6.5);
+});
+
+test('word by word: long quotes go two words per beat and never run out of times', () => {
+  const lines = [{ text: Array.from({ length: 20 }, (_, i) => `w${i}`).join(' '), block: 0, para: 0 }];
+  const stages = stageSchedule(lines, { animation: 'words', beatTimes: [0, 0.5, 1, 1.5], duration: 3 });
+  assert.equal(stages.length, 20);
+  assert.equal(stages[1].time, 0.25);
+  for (let i = 1; i < stages.length; i++) assert.ok(stages[i].time > stages[i - 1].time);
+});

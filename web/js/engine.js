@@ -1,6 +1,7 @@
 // Plays an edit plan in real time onto a canvas (video + quote) with the music, and records
 // it with MediaRecorder. Real-time rendering is what Safari on iPhone supports reliably.
 import { fxAt } from './fx.js';
+import { settle } from './media.js';
 import { segmentIndexAt } from './planner.js';
 import { CANVAS_W, drawOverlay, drawSafeZones } from './text.js';
 
@@ -106,6 +107,17 @@ export class Engine {
     });
   }
 
+  /**
+   * Makes sure every clip in the edit has a decoded frame (iOS may hold off until asked),
+   * so exports don't start on frozen or black shots. Resolves to the number still not ready.
+   */
+  async prepare(timeout = 8000) {
+    const els = [...new Set(this.segmentVideos ?? [])];
+    const waiting = els.filter((el) => el.readyState < 2);
+    await Promise.all(waiting.map((el) => settle(el, timeout)));
+    return els.filter((el) => el.readyState < 2).length;
+  }
+
   setOverlay(overlay, animation, pulseTimes) {
     Object.assign(this, { overlay, animation, pulseTimes });
     this.redraw();
@@ -165,6 +177,8 @@ export class Engine {
       const start = ctx.currentTime + lead;
       const { duration, musicStart } = this.plan;
       const fade = Math.min(0.35, duration);
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(1, start + 0.015); // no click at the first sample
       gain.gain.setValueAtTime(1, start + duration - fade);
       gain.gain.linearRampToValueAtTime(0, start + duration);
       source.start(start, this.audioBuffer ? musicStart : 0, duration);
@@ -267,6 +281,9 @@ export class Engine {
     }
     this._captureVideo(this.current);
     this._composite(t);
+    // Tell the app when a shot is waiting for its video (shows "Loading…").
+    const stalled = Boolean(this.current && this.current.readyState < 2);
+    if (stalled !== this.stalled) { this.stalled = stalled; this.onStall?.(stalled); }
   }
 
   _enterSegment(i, t, play) {
@@ -327,6 +344,7 @@ export class Engine {
 
   _stopPlayback() {
     cancelAnimationFrame(this.raf);
+    if (this.stalled) { this.stalled = false; this.onStall?.(false); }
     if (this.source) {
       try { this.source.stop(); } catch {}
       this.source.disconnect();

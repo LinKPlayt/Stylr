@@ -1,7 +1,10 @@
+import { LOOP_TARGET, extendAnalysis, loopChannels, loopRegion, needsLoop } from './audio.js';
 import { analyzeBeats, createTapTempo, downbeatTimes, gridAnalysis, prepareSamples } from './beat.js';
 import * as drafts from './drafts.js';
-import { Engine, decodeAudio, makeClickBuffer, unlockAudio } from './engine.js';
+import { Engine, audioContext, decodeAudio, makeClickBuffer, unlockAudio } from './engine.js';
 import { FX_OPTIONS } from './fx.js';
+import { cloneVideo, disposeVideo, dropWorkerMedia, grabThumbnail, loadVideo } from './media.js';
+import { MAX_SOUND_BYTES, SOUND_ACCEPT, fetchPreview, searchSongs, stopPreview, togglePreview } from './music.js';
 import { PACES, makePlan } from './planner.js';
 import { AI_VIBES, CATEGORIES, generateCaption, generateQuotes, loadLibrary } from './quotes.js';
 import {
@@ -25,7 +28,9 @@ const state = {
   length: 15,
   pace: 'steady',
   clips: [],
-  sound: null, // { name, buffer, analysis, file }
+  sound: null, // { name, artist, artwork, kind, buffer, analysis, baseAnalysis, file }
+  songResults: [],
+  playingPreview: null,
   manualBpm: 120,
   musicStart: null, // null = auto (most energetic part)
   quote: null,
@@ -62,13 +67,14 @@ function toast(message) {
 
 function show(screen) {
   if (screen !== 'editor') engine.stop();
+  if (screen !== 'sound') stopPreview();
   $('toast').hidden = true;
   document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.dataset.screen === screen));
   if (screen === 'home') refreshResume();
   if (screen === 'clips') renderClips();
   if (screen === 'sound') renderSound();
   if (screen === 'quote') renderQuotes();
-  if (screen === 'editor') { renderSoundPanel(); rebuild(); }
+  if (screen === 'editor') { state.visitedEditor = true; renderSoundPanel(); rebuild(); }
 }
 
 const nextFrame = () => new Promise((r) => setTimeout(r, 30));
@@ -91,8 +97,17 @@ function syncControls() {
   $('text-size').value = state.style.size;
 }
 
-window.addEventListener('error', () => toast('Something went wrong. If it keeps happening, reload stylr.'));
-window.addEventListener('unhandledrejection', () => toast('Something went wrong. If it keeps happening, reload stylr.'));
+// Only our own failures (not browser extensions or harmless media aborts) show a message.
+window.addEventListener('error', (e) => {
+  if (e.filename && !e.filename.startsWith(location.origin)) return;
+  console.error(e.error ?? e.message);
+  toast('Something went wrong. If it keeps happening, reload stylr.');
+});
+window.addEventListener('unhandledrejection', (e) => {
+  if (['AbortError', 'NotAllowedError', 'NotSupportedError'].includes(e.reason?.name)) return;
+  console.error(e.reason);
+  toast('Something went wrong. If it keeps happening, reload stylr.');
+});
 
 // ---------- drafts (autosave) ----------
 
@@ -113,7 +128,10 @@ function saveMetaSoon() {
     drafts.saveMeta({
       savedAt: Date.now(),
       clips: state.clips.map((c) => ({ id: c.id, name: c.name })),
-      sound: state.sound ? { name: state.sound.name, analysis: state.sound.analysis } : null,
+      sound: state.sound ? {
+        name: state.sound.name, artist: state.sound.artist, artwork: state.sound.artwork, kind: state.sound.kind,
+        id: state.sound.id, baseAnalysis: state.sound.baseAnalysis,
+      } : null,
       settings: {
         length: state.length, pace: state.pace, manualBpm: state.manualBpm, musicStart: state.musicStart,
         style: state.style, fx: state.fx, order: state.order, quality: state.quality, seed: state.seed,
@@ -152,9 +170,11 @@ async function resumeDraft() {
     }
     if (meta.sound) {
       const blob = await drafts.getMedia('sound');
-      if (blob) {
-        const buffer = await decodeAudio(await blob.arrayBuffer());
-        state.sound = { name: meta.sound.name, analysis: meta.sound.analysis, buffer, file: blob };
+      const baseAnalysis = meta.sound.baseAnalysis ?? meta.sound.analysis;
+      if (blob && baseAnalysis) {
+        const decoded = await decodeAudio(await blob.arrayBuffer());
+        const { buffer, analysis } = finishSound(decoded, baseAnalysis);
+        state.sound = { ...meta.sound, kind: meta.sound.kind ?? 'file', analysis, baseAnalysis, buffer, file: blob };
       }
     }
     Object.assign(state, meta.settings ?? {});
@@ -172,73 +192,35 @@ async function resumeDraft() {
 
 // ---------- clips ----------
 
-function makeVideo(url) {
-  const el = document.createElement('video');
-  el.muted = true;
-  el.defaultMuted = true;
-  el.playsInline = true;
-  el.setAttribute('playsinline', '');
-  el.setAttribute('muted', '');
-  el.preload = 'auto';
-  el.src = url;
-  pool.appendChild(el);
-  return el;
-}
-
-function once(el, event, timeout) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { cleanup(); reject(new Error('timeout')); }, timeout);
-    const ok = () => { cleanup(); resolve(); };
-    const fail = () => { cleanup(); reject(new Error('error')); };
-    const cleanup = () => {
-      clearTimeout(timer);
-      el.removeEventListener(event, ok);
-      el.removeEventListener('error', fail);
-    };
-    el.addEventListener(event, ok);
-    el.addEventListener('error', fail);
-  });
-}
-
-async function grabThumbnail(el, time) {
-  try {
-    el.currentTime = time;
-    await once(el, 'seeked', 4000);
-    const canvas = document.createElement('canvas');
-    canvas.width = 180;
-    canvas.height = 320;
-    const scale = Math.max(180 / el.videoWidth, 320 / el.videoHeight);
-    const w = 180 / scale, h = 320 / scale;
-    canvas.getContext('2d').drawImage(el, (el.videoWidth - w) / 2, (el.videoHeight - h) / 2, w, h, 0, 0, 180, 320);
-    return canvas.toDataURL('image/jpeg', 0.7);
-  } catch {
-    return null;
-  }
-}
-
 async function loadClip(file, { id = uid(), name = file.name ?? 'clip' } = {}) {
-  const url = URL.createObjectURL(file);
-  const el = makeVideo(url);
-  try {
-    const metadata = once(el, 'loadedmetadata', 20000);
-    el.load();
-    // iOS sometimes waits for playback before loading anything; a muted play nudges it.
-    const nudge = setTimeout(() => el.play().then(() => el.pause()).catch(() => {}), 1200);
-    await metadata;
-    clearTimeout(nudge);
-    if (!Number.isFinite(el.duration) || el.duration < 0.3) throw new Error('too short');
-    const thumb = await grabThumbnail(el, Math.min(0.3, el.duration / 2));
-    el.currentTime = 0;
-    return { id, name, file, url, duration: el.duration, thumb, els: [el] };
-  } catch (error) {
-    el.remove();
-    URL.revokeObjectURL(url);
-    throw error;
+  const video = await loadVideo(pool, file, id);
+  const clip = {
+    id, name, file: video.blob, source: video.source, duration: video.duration,
+    width: video.width, height: video.height, thumb: null, els: [video.el],
+  };
+  clip.thumb = await grabThumbnail(video.el, Math.min(0.5, video.duration / 3));
+  try { video.el.currentTime = 0; } catch {}
+  return clip;
+}
+
+/** Clips imported before iOS decoded a frame get their cover once one is available. */
+let thumbsBusy = false;
+async function refreshThumbs() {
+  if (thumbsBusy) return;
+  thumbsBusy = true;
+  let changed = false;
+  for (const clip of state.clips) {
+    if (clip.thumb || clip.els[0].readyState < 2) continue;
+    clip.thumb = await grabThumbnail(clip.els[0], Math.min(0.5, clip.duration / 3));
+    changed ||= Boolean(clip.thumb);
   }
+  thumbsBusy = false;
+  if (changed) renderClips();
 }
 
 async function addClips(files) {
   const list = [...files];
+  const failed = [];
   for (let i = 0; i < list.length; i++) {
     if (state.clips.length >= MAX_CLIPS) {
       toast(`You can use up to ${MAX_CLIPS} clips per edit.`);
@@ -250,19 +232,26 @@ async function addClips(files) {
       const clip = await loadClip(list[i]);
       state.clips.push(clip);
       saveMedia(clip.id, clip.file);
-    } catch {
-      toast(`Couldn't open “${list[i].name}”. Try a different video.`);
+    } catch (error) {
+      failed.push(list[i].name || 'video');
+      console.warn('clip import failed', list[i].name, list[i].type, list[i].size, error);
     }
     renderClips();
   }
   $('clip-status').textContent = '';
   renderClips();
   saveMetaSoon();
+  if (failed.length) {
+    toast(failed.length === list.length
+      ? 'Couldn’t open that video. Try one recorded on your iPhone camera, or save it to Photos first.'
+      : `Couldn’t open ${failed.length} of your videos. The rest were added.`);
+  }
 }
 
 function disposeClip(clip) {
-  clip.els.forEach((el) => { el.pause(); el.removeAttribute('src'); el.load(); el.remove(); });
-  URL.revokeObjectURL(clip.url);
+  clip.els.forEach(disposeVideo);
+  if (clip.source.revoke) URL.revokeObjectURL(clip.source.value);
+  dropWorkerMedia(clip.id);
 }
 
 function removeClip(id) {
@@ -275,43 +264,148 @@ function removeClip(id) {
   saveMetaSoon();
 }
 
+let selectedClip = null;
+
+function moveClip(id, delta) {
+  const i = state.clips.findIndex((c) => c.id === id);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= state.clips.length) return;
+  [state.clips[i], state.clips[j]] = [state.clips[j], state.clips[i]];
+  state.plan = null; // order changed: re-plan when the editor opens
+  renderClips();
+  saveMetaSoon();
+}
+
 function renderClips() {
   const grid = $('clip-grid');
   grid.querySelectorAll('.clip').forEach((n) => n.remove());
-  for (const clip of state.clips) {
+  state.clips.forEach((clip, index) => {
     const tile = document.createElement('div');
-    tile.className = 'clip';
+    tile.className = 'clip' + (clip.thumb ? '' : ' nothumb') + (selectedClip === clip.id ? ' picked' : '');
     if (clip.thumb) tile.style.backgroundImage = `url(${clip.thumb})`;
-    tile.innerHTML = `<span class="dur">${clip.duration.toFixed(1)}s</span><button class="remove" aria-label="Remove">✕</button>`;
-    tile.querySelector('.remove').addEventListener('click', () => removeClip(clip.id));
+    tile.innerHTML = `<span class="num">${index + 1}</span>`
+      + (clip.thumb ? '' : '<span class="film">🎬</span>')
+      + `<span class="dur">${clip.duration.toFixed(1)}s</span>`
+      + '<button class="remove" aria-label="Remove">✕</button>'
+      + (selectedClip === clip.id
+        ? `<div class="move"><button data-move="-1" aria-label="Move earlier" ${index === 0 ? 'disabled' : ''}>‹</button><button data-move="1" aria-label="Move later" ${index === state.clips.length - 1 ? 'disabled' : ''}>›</button></div>`
+        : '');
+    tile.addEventListener('click', (e) => {
+      if (e.target.closest('.remove')) { removeClip(clip.id); return; }
+      const move = e.target.closest('[data-move]');
+      if (move) { moveClip(clip.id, Number(move.dataset.move)); return; }
+      selectedClip = selectedClip === clip.id ? null : clip.id;
+      renderClips();
+    });
     grid.appendChild(tile);
-  }
+  });
   $('clips-next').disabled = state.clips.length === 0 || $('clip-status').textContent !== '';
+  $('clip-hint').hidden = state.clips.length < 2;
+  if (state.clips.some((c) => !c.thumb)) refreshThumbs();
 }
 
 // ---------- sound ----------
 
 let analyzing = false;
 
-async function importSound(file, name) {
+/** Loops short songs (e.g. 30s previews) on whole bars so every edit length works. */
+function finishSound(buffer, baseAnalysis) {
+  const region = needsLoop(baseAnalysis) ? loopRegion(baseAnalysis) : null;
+  if (!region) return { buffer, analysis: baseAnalysis };
+  const analysis = extendAnalysis(baseAnalysis, region, LOOP_TARGET);
+  const channels = [];
+  for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+  const looped = loopChannels(channels, buffer.sampleRate, region, analysis.duration);
+  const out = audioContext().createBuffer(buffer.numberOfChannels, looped[0].length, buffer.sampleRate);
+  looped.forEach((data, c) => out.copyToChannel ? out.copyToChannel(data, c) : out.getChannelData(c).set(data));
+  return { buffer: out, analysis };
+}
+
+/**
+ * @param {Blob} file  the song (or a video to take the sound from)
+ * @param {{name: string, artist?: string, artwork?: string, kind: 'search'|'file'|'video'}} meta
+ */
+async function importSound(file, meta) {
+  if (file.size > MAX_SOUND_BYTES) {
+    toast('That file is too big to read on a phone. Trim it or pick a shorter one.');
+    return;
+  }
+  stopPreview();
   analyzing = true;
   renderSound();
   await nextFrame();
   try {
-    const buffer = await decodeAudio(await file.arrayBuffer());
+    const decoded = await decodeAudio(await file.arrayBuffer());
+    if (!decoded.duration || decoded.duration < 2) throw new Error('too short');
     renderSound('Finding the beat…');
     await nextFrame();
-    const { samples, sampleRate } = prepareSamples(buffer);
-    const analysis = analyzeBeats(samples, sampleRate);
-    state.sound = { name, buffer, analysis, file };
+    const { samples, sampleRate } = prepareSamples(decoded);
+    const baseAnalysis = analyzeBeats(samples, sampleRate);
+    const { buffer, analysis } = finishSound(decoded, baseAnalysis);
+    state.sound = { ...meta, buffer, analysis, baseAnalysis, file };
     state.musicStart = null;
+    state.plan = null;
     saveMedia('sound', file);
     saveMetaSoon();
-  } catch {
-    toast('Couldn’t read the sound from that file. Try an MP3/M4A song or a different video.');
+  } catch (error) {
+    console.warn('sound import failed', error);
+    toast(meta.kind === 'video'
+      ? 'That video has no sound we can read. Try another one.'
+      : 'Couldn’t read that sound. Try an MP3/M4A/WAV file, or search for the song instead.');
   }
   analyzing = false;
   renderSound();
+}
+
+async function runSongSearch(query) {
+  const box = $('song-results');
+  if (query.trim().length < 2) return;
+  box.innerHTML = '<p class="muted"><span class="spinner"></span>Searching…</p>';
+  try {
+    state.songResults = await searchSongs(query);
+    if (!state.songResults.length) box.innerHTML = '<p class="muted">No songs found. Try the artist name, or fewer words.</p>';
+    else renderSongResults();
+  } catch (error) {
+    state.songResults = [];
+    box.innerHTML = `<p class="muted">${escapeHtml(error.message)} You can still import a song file below.</p>`;
+  }
+}
+
+function renderSongResults() {
+  const box = $('song-results');
+  box.innerHTML = '';
+  for (const song of state.songResults) {
+    const row = document.createElement('div');
+    const chosen = state.sound?.kind === 'search' && state.sound.id === song.id;
+    row.className = 'song' + (chosen ? ' selected' : '');
+    row.innerHTML = `<button class="art" aria-label="Play preview">${song.artwork ? `<img src="${escapeHtml(song.artwork)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>${state.playingPreview === song.id ? '❚❚' : '▶'}</span></button>
+      <div class="meta"><b>${escapeHtml(song.title)}${song.explicit ? ' <i class="e">E</i>' : ''}</b><small>${escapeHtml(song.artist)}</small></div>
+      <button class="small use">${chosen ? '✓ Using' : 'Use'}</button>`;
+    row.querySelector('.art').addEventListener('click', () => {
+      togglePreview(song, (id) => { state.playingPreview = id; renderSongResults(); });
+    });
+    row.querySelector('.use').addEventListener('click', () => useSearchedSong(song));
+    box.appendChild(row);
+  }
+}
+
+async function useSearchedSong(song) {
+  if (analyzing) return;
+  stopPreview();
+  analyzing = true;
+  renderSound('Downloading the song…');
+  let blob;
+  try {
+    blob = await fetchPreview(song);
+  } catch (error) {
+    analyzing = false;
+    renderSound();
+    toast(error.message);
+    return;
+  }
+  analyzing = false;
+  await importSound(blob, { kind: 'search', id: song.id, name: song.title, artist: song.artist, artwork: song.artwork });
+  renderSongResults();
 }
 
 function clearSound() {
@@ -341,20 +435,27 @@ function wireBpm(container, labelId, onChange) {
   container.querySelector('[data-tap]').onclick = () => { const bpm = tapTempo(); if (bpm) set(bpm); };
 }
 
+function soundSummary() {
+  const { analysis, name, artist, kind } = state.sound;
+  const looped = analysis.looped;
+  const length = looped ? `${Math.round(looped.originalDuration)}s${kind === 'search' ? ' preview' : ''}, looped on the beat` : `${Math.round(analysis.duration)}s`;
+  return `<b>🎵 ${escapeHtml(name)}${artist ? ` <span class="muted">· ${escapeHtml(artist)}</span>` : ''}</b>
+      <span class="muted">${Math.round(analysis.bpm)} BPM · ${analysis.beatTimes.length} beats · ${length}</span>`;
+}
+
 function renderSound(message = 'Reading the sound…') {
   const status = $('sound-status');
-  const fromVideo = state.sound?.name === 'Sound from video';
-  $('opt-song').classList.toggle('selected', Boolean(state.sound) && !fromVideo);
-  $('opt-video').classList.toggle('selected', fromVideo);
+  const kind = state.sound?.kind;
+  $('opt-song').classList.toggle('selected', kind === 'file');
+  $('opt-video').classList.toggle('selected', kind === 'video');
   $('opt-none').classList.toggle('selected', !state.sound && !analyzing);
   $('sound-next').disabled = analyzing;
+  if (state.songResults.length) renderSongResults();
 
   if (analyzing) {
     status.innerHTML = `<div><span class="spinner"></span><b>${message}</b></div>`;
   } else if (state.sound) {
-    const { analysis, name } = state.sound;
-    status.innerHTML = `<b>🎵 ${escapeHtml(name)}</b>
-      <span class="muted">${Math.round(analysis.bpm)} BPM · ${analysis.beatTimes.length} beats found · ${Math.round(state.sound.buffer.duration)}s</span>
+    status.innerHTML = `${soundSummary()}
       <span class="muted">stylr starts at the most energetic part. You can change it in the editor.</span>`;
   } else {
     status.innerHTML = `<b>Beat grid</b>
@@ -371,13 +472,15 @@ function renderSoundPanel() {
     const max = Math.max(0, state.sound.analysis.duration - state.length);
     const current = state.musicStart ?? state.plan?.musicStart ?? 0;
     panel.innerHTML = `<div class="sound-panel">
-        <div class="row-label"><b>🎵 ${escapeHtml(state.sound.name)}</b><span>${Math.round(state.sound.analysis.bpm)} BPM</span></div>
+        <div class="row-label"><b>🎵 ${escapeHtml(state.sound.name)}</b><span>${Math.round(state.sound.analysis.bpm)} BPM${state.sound.analysis.looped ? ' · looped' : ''}</span></div>
         <div class="row-label"><span>Song starts at <b id="start-label">${formatTime(current)}</b>${state.musicStart == null ? ' (auto: best part)' : ''}</span></div>
+        <canvas class="wave" id="wave" width="680" height="72"></canvas>
         <input type="range" id="music-start" min="0" max="${max.toFixed(2)}" step="0.01" value="${Math.min(current, max).toFixed(2)}" ${max <= 0 ? 'disabled' : ''}>
-        <button class="small" id="music-auto">✨ Auto: best part</button>
+        <div class="row-buttons"><button class="small" id="music-auto">✨ Auto: best part</button><button class="small" id="music-change">🎵 Change song</button></div>
       </div>`;
     const slider = $('music-start');
-    slider.oninput = () => { $('start-label').textContent = formatTime(Number(slider.value)); };
+    drawWave(current);
+    slider.oninput = () => { $('start-label').textContent = formatTime(Number(slider.value)); drawWave(Number(slider.value)); };
     slider.onchange = () => {
       // Snap to the nearest downbeat so cuts stay on the bar.
       const value = Number(slider.value);
@@ -387,12 +490,38 @@ function renderSoundPanel() {
       rebuild();
     };
     $('music-auto').onclick = () => { state.musicStart = null; saveMetaSoon(); rebuild(); };
+    $('music-change').onclick = () => show('sound');
   } else {
     panel.innerHTML = `<div class="sound-panel">
         <div class="row-label"><b>No sound: beat grid</b><span>click plays in preview only</span></div>
         ${bpmControls('panel-bpm')}
+        <button class="small" id="music-change">🎵 Add a song</button>
       </div>`;
     wireBpm(panel, 'panel-bpm', () => rebuild());
+    $('music-change').onclick = () => show('sound');
+  }
+}
+
+/** Song energy per beat (taller = louder), with the part used by the edit highlighted. */
+function drawWave(start) {
+  const canvas = $('wave');
+  if (!canvas || !state.sound) return;
+  const { beatTimes, beatStrengths = [], duration, looped } = state.sound.analysis;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const max = Math.max(1e-6, ...beatStrengths);
+  const from = start, to = start + state.length;
+  const barW = Math.max(1.5, (W / Math.max(1, beatTimes.length)) * 0.6);
+  beatTimes.forEach((t, i) => {
+    const x = (t / duration) * W;
+    const h = Math.max(3, ((beatStrengths[i] ?? max) / max) * (H - 6));
+    ctx.fillStyle = t >= from && t < to ? '#ff3d87' : 'rgba(255,255,255,0.22)';
+    ctx.fillRect(x, (H - h) / 2, barW, h);
+  });
+  if (looped) {
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    for (let t = looped.loopEnd; t < duration; t += looped.loopEnd - looped.loopStart) ctx.fillRect((t / duration) * W, 0, 1, H);
   }
 }
 
@@ -512,7 +641,7 @@ async function rebuild({ autoplay = false } = {}) {
   const wasPlaying = engine.playing || autoplay;
   // A single clip gets a twin <video> so the next shot can load while the current one plays.
   if (state.clips.length === 1 && state.clips[0].els.length === 1) {
-    state.clips[0].els.push(makeVideo(state.clips[0].url));
+    state.clips[0].els.push(cloneVideo(pool, state.clips[0].source));
   }
   if (state.sound && state.musicStart != null && state.musicStart > state.sound.analysis.duration - 1) state.musicStart = null;
   try {
@@ -570,6 +699,12 @@ async function startPlayback() {
 }
 
 engine.onStateChange = (playing) => { $('play-overlay').hidden = playing; };
+let stallTimer;
+engine.onStall = (stalled) => {
+  clearTimeout(stallTimer);
+  if (!stalled) { $('stage-loading').hidden = true; return; }
+  stallTimer = setTimeout(() => { $('stage-loading').hidden = false; }, 500);
+};
 engine.onTime = (t) => { if (state.plan) $('timeline-fill').style.width = `${Math.min(100, (t / state.plan.duration) * 100)}%`; };
 
 // Drag the text to move it; a tap (no drag) plays/pauses.
@@ -625,6 +760,10 @@ async function exportVideo() {
   await unlockAudio();
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
   try {
+    $('export-title').textContent = 'Getting your clips ready…';
+    const notReady = await engine.prepare();
+    if (notReady) console.warn(`${notReady} clip(s) not ready before export`);
+    $('export-title').textContent = 'Rendering your edit…';
     await engine.showStill(0);
     const blob = await engine.record({
       onProgress: (p) => {
@@ -703,7 +842,7 @@ document.addEventListener('visibilitychange', () => {
 function resetEdit() {
   for (const clip of state.clips) disposeClip(clip);
   Object.assign(state, {
-    clips: [], sound: null, quote: null, plan: null, overlay: null, musicStart: null,
+    clips: [], sound: null, quote: null, plan: null, overlay: null, musicStart: null, visitedEditor: false,
     seed: newSeed(), aiQuotes: [], exportFile: null, captions: null,
   });
 }
@@ -774,20 +913,54 @@ $('clip-input').addEventListener('change', async (e) => {
   if (files?.length) await addClips(files);
   e.target.value = '';
 });
-$('clips-next').addEventListener('click', () => show(state.plan ? 'editor' : 'sound'));
+$('clips-next').addEventListener('click', () => show(state.visitedEditor ? 'editor' : 'sound'));
 
+$('song-input').accept = SOUND_ACCEPT;
 $('song-input').addEventListener('change', (e) => {
   const file = e.target.files?.[0];
-  if (file) importSound(file, file.name.replace(/\.[^.]+$/, ''));
+  if (file) importSound(file, { kind: 'file', name: file.name.replace(/\.[^.]+$/, '') || 'Your song' });
   e.target.value = '';
 });
 $('sound-video-input').addEventListener('change', (e) => {
   const file = e.target.files?.[0];
-  if (file) importSound(file, 'Sound from video');
+  if (file) importSound(file, { kind: 'video', name: 'Sound from video' });
   e.target.value = '';
 });
+$('song-search').addEventListener('submit', (e) => {
+  e.preventDefault();
+  document.activeElement?.blur();
+  runSongSearch($('song-query').value);
+});
 $('opt-none').addEventListener('click', () => { clearSound(); renderSound(); });
-$('sound-next').addEventListener('click', () => show('quote'));
+$('sound-next').addEventListener('click', () => { stopPreview(); show(state.visitedEditor ? 'editor' : 'quote'); });
+
+// Viral text formats: tap one to start from it.
+const TEMPLATES = [
+  ['POV:', 'pov: '],
+  ['me when…', 'me when '],
+  ['nobody: / me:', 'nobody:\nme: '],
+  ['things that just make sense:', 'things that just make sense:\n'],
+  ['tell me without telling me', 'tell me you’re  without telling me you’re '],
+  ['my toxic trait is…', 'my toxic trait is thinking '],
+  ['rate my…', 'rate my  1-10'],
+  ['the duality of…', 'the duality of '],
+];
+for (const [label, text] of TEMPLATES) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = label;
+  b.addEventListener('click', () => {
+    const area = $('own-text');
+    area.value = text;
+    area.rows = Math.max(2, text.split('\n').length + 1);
+    area.focus();
+    const gap = text.indexOf('  ');
+    const caret = gap >= 0 ? gap + 1 : text.length;
+    area.setSelectionRange(caret, caret);
+    $('own-use').disabled = !area.value.trim();
+  });
+  $('templates').appendChild(b);
+}
 
 $('own-text').addEventListener('input', () => { $('own-use').disabled = !$('own-text').value.trim(); });
 $('own-use').addEventListener('click', () => {
@@ -813,6 +986,12 @@ $('export').addEventListener('click', exportVideo);
 
 $('share').addEventListener('click', shareExport);
 $('caption-more').addEventListener('click', loadCaptions);
+$('remix-export').addEventListener('click', async () => {
+  // Same clips, sound and text, new cuts: a quick second post.
+  state.seed = newSeed();
+  await rebuild();
+  exportVideo();
+});
 $('keep-editing').addEventListener('click', () => { $('export-sheet').hidden = true; engine.showStill(0); });
 $('export-close').addEventListener('click', () => { $('export-sheet').hidden = true; engine.showStill(0); });
 $('new-edit').addEventListener('click', () => { $('export-sheet').hidden = true; show('home'); });

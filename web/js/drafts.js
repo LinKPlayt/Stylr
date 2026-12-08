@@ -34,7 +34,20 @@ async function run(store, mode, action) {
 export const loadMeta = () => run(META, 'readonly', (s) => s.get('current'));
 export const saveMeta = (meta) => run(META, 'readwrite', (s) => s.put(meta, 'current'));
 export const getMedia = (id) => run(MEDIA, 'readonly', (s) => s.get(id));
-export const putMedia = (id, blob) => run(MEDIA, 'readwrite', (s) => s.put(blob, id));
+const putRaw = (id, blob) => run(MEDIA, 'readwrite', (s) => s.put(blob, id));
+
+/**
+ * Stores a clip or song. Safari sometimes refuses a File straight from the picker
+ * ("Error preparing Blob/File data"), so on failure the bytes are copied into a plain Blob.
+ */
+export async function putMedia(id, blob) {
+  try {
+    await putRaw(id, blob);
+  } catch (error) {
+    if (!(blob instanceof Blob) || blob.size > 400 * 1024 * 1024) throw error;
+    await putRaw(id, new Blob([await blob.arrayBuffer()], { type: blob.type || 'application/octet-stream' }));
+  }
+}
 export const deleteMedia = (id) => run(MEDIA, 'readwrite', (s) => s.delete(id));
 
 export async function clearDraft() {
