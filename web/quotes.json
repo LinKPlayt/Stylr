@@ -216,5 +216,193 @@
     "id": "gym-06",
     "text": "one more rep is a lifestyle",
     "category": "gym"
+  },
+  {
+    "id": "confidence-01",
+    "text": "main character energy only",
+    "category": "confidence"
+  },
+  {
+    "id": "confidence-02",
+    "text": "I don’t chase, I attract. what belongs to me will find me",
+    "category": "confidence"
+  },
+  {
+    "id": "confidence-03",
+    "text": "not everyone will like you and that’s their loss honestly",
+    "category": "confidence"
+  },
+  {
+    "id": "confidence-04",
+    "text": "they said ‘who does she think she is’",
+    "category": "confidence",
+    "punchline": "me: exactly who I am"
+  },
+  {
+    "id": "confidence-05",
+    "text": "romanticize your life. you’re the main character",
+    "category": "confidence"
+  },
+  {
+    "id": "confidence-06",
+    "text": "the glow up was internal first",
+    "category": "confidence"
+  },
+  {
+    "id": "confidence-07",
+    "text": "I’m not for everyone and I’m okay with that",
+    "category": "confidence"
+  },
+  {
+    "id": "confidence-08",
+    "text": "rating my fit before anyone else can",
+    "category": "confidence",
+    "punchline": "10/10. no notes."
+  },
+  {
+    "id": "confidence-09",
+    "text": "confidence level: took 47 selfies and posted the first one",
+    "category": "confidence"
+  },
+  {
+    "id": "pov-01",
+    "text": "pov: you finally stopped caring what they think",
+    "category": "pov"
+  },
+  {
+    "id": "pov-02",
+    "text": "pov: the outfit ate and you know it",
+    "category": "pov"
+  },
+  {
+    "id": "pov-03",
+    "text": "pov: you’re the friend who always films",
+    "category": "pov"
+  },
+  {
+    "id": "pov-04",
+    "text": "pov: 5 minutes before leaving the house",
+    "category": "pov",
+    "punchline": "10 more minutes"
+  },
+  {
+    "id": "pov-05",
+    "text": "pov: you said ‘one picture’ 30 pictures ago",
+    "category": "pov"
+  },
+  {
+    "id": "pov-06",
+    "text": "pov: your playlist is carrying the whole car ride",
+    "category": "pov"
+  },
+  {
+    "id": "pov-07",
+    "text": "pov: you just got your paycheck",
+    "category": "pov",
+    "punchline": "and it’s already gone"
+  },
+  {
+    "id": "pov-08",
+    "text": "pov: soft life era loading…",
+    "category": "pov"
+  },
+  {
+    "id": "relatable-09",
+    "text": "I don’t have a type, I have a pattern",
+    "category": "relatable"
+  },
+  {
+    "id": "relatable-10",
+    "text": "me pretending I didn’t see the text for 3 hours",
+    "category": "relatable"
+  },
+  {
+    "id": "relatable-11",
+    "text": "my camera roll is 90% screenshots I’ll never look at",
+    "category": "relatable"
+  },
+  {
+    "id": "relatable-12",
+    "text": "going to bed early",
+    "category": "relatable",
+    "punchline": "at 2:47am"
+  },
+  {
+    "id": "funny-09",
+    "text": "I’m not lazy, I’m on energy saving mode",
+    "category": "funny"
+  },
+  {
+    "id": "funny-10",
+    "text": "my bank account after one target run",
+    "category": "funny",
+    "punchline": "💀"
+  },
+  {
+    "id": "funny-11",
+    "text": "I came, I saw, I forgot what I came for",
+    "category": "funny"
+  },
+  {
+    "id": "funny-12",
+    "text": "doing my best impression of someone with their life together",
+    "category": "funny"
+  },
+  {
+    "id": "motivation-09",
+    "text": "small steps every day. that’s the whole secret",
+    "category": "motivation"
+  },
+  {
+    "id": "motivation-10",
+    "text": "you didn’t come this far to only come this far",
+    "category": "motivation"
+  },
+  {
+    "id": "motivation-11",
+    "text": "a year from now you’ll wish you started today",
+    "category": "motivation"
+  },
+  {
+    "id": "love-07",
+    "text": "I’d choose you in every lifetime",
+    "category": "love"
+  },
+  {
+    "id": "love-08",
+    "text": "he’s not my type",
+    "category": "love",
+    "punchline": "he’s my favorite"
+  },
+  {
+    "id": "love-09",
+    "text": "found someone who laughs at my worst jokes. keeping them",
+    "category": "love"
+  },
+  {
+    "id": "work-07",
+    "text": "me at 4:59pm",
+    "category": "work",
+    "punchline": "already in the car"
+  },
+  {
+    "id": "work-08",
+    "text": "‘per my last email’ is my love language",
+    "category": "work"
+  },
+  {
+    "id": "work-09",
+    "text": "my out of office message is my personality now",
+    "category": "work"
+  },
+  {
+    "id": "gym-07",
+    "text": "the gym is my therapy and my therapist is the mirror",
+    "category": "gym"
+  },
+  {
+    "id": "gym-08",
+    "text": "came for the pump, stayed for the playlist",
+    "category": "gym"
   }
 ]

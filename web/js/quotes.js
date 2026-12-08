@@ -6,6 +6,8 @@ export const CATEGORIES = {
   love: 'Love',
   work: 'Work',
   gym: 'Gym',
+  confidence: 'Confidence',
+  pov: 'POV',
 };
 
 export const AI_VIBES = {
@@ -51,6 +53,8 @@ const TAGS = {
   love: ['#situationship', '#dating', '#crush', '#relationships', '#love'],
   work: ['#worklife', '#9to5', '#corporatelife', '#officehumor', '#mondaymood'],
   gym: ['#gymtok', '#gymhumor', '#fitness', '#legday', '#workout'],
+  confidence: ['#confidence', '#maincharacter', '#selflove', '#glowup', '#itsgiving'],
+  pov: ['#pov', '#relatable', '#mood', '#vibes', '#trend'],
 };
 const BROAD = ['#fyp', '#foryou', '#viral', '#aesthetic'];
 

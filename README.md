@@ -17,17 +17,20 @@ no accounts, no cost. Your videos never leave your phone: all editing happens on
 - 📷 Mix in photos for a photo dump: each one slowly zooms while it's on screen
 - 💥 Beat effects: zoom punch on every cut, flash or shake on the drop
 - 🎨 Filters: Vivid, Golden hour, Cool, Film, Moody, B&W
-- 💬 42 built-in quotes, viral templates (POV:, me when…, nobody: / me:…), write your own, ★ save favourites, or get free **AI ideas** (Cloudflare Workers AI)
+- 🪄 One-tap vibes (Clean, Hype, Aesthetic, Golden hour, Moody, Vintage) set the cut speed, effect, filter and text style together
+- 💬 78 built-in quotes (now with Confidence and POV), viral templates (POV:, me when…, nobody: / me:…), write your own, ★ save favourites, or get free **AI ideas** (Cloudflare Workers AI)
 - 🥁 Two-part quotes: the punchline pops up on the song's real drop (the biggest jump in energy); or reveal the text word by word or line by line on the beat
 - 🔤 TikTok-style text: outline / shadow / boxed, 4 fonts, colours, size, and drag it anywhere (safe-zone guides keep it clear of TikTok's buttons)
 - 🔇 "No sound" mode: cut to a tempo (tap along), then add a trending sound inside TikTok
 - 📲 Exports a 1080×1920 (or 720p) video → **Save Video** to Photos or share straight to TikTok/Instagram
 - #️⃣ Ready-to-paste caption + hashtags after export (AI-written, with an offline fallback, and a 🎵 song credit when you used a searched song); tap to copy
 - 💾 Your edit autosaves on the phone: close the app and pick up where you left off
+- 🥁 Beat feels off? Fix it in one tap: ½ speed, 2× speed, shift half a beat, or move the “1” of the bar
 - 🔀 One tap for another version: same clips and text, new cuts, exported again
 - ↩︎ Remix the cuts as often as you like, and undo back to a version you liked
 - 🎬 Shots skip the first and last moments of each video (pressing record, reaching for the phone)
-- ✋ Cancel an export at any time and keep editing
+- ✋ Cancel an export at any time and keep editing; if an export fails, retry it (or retry at 720p, lighter for older iPhones)
+- 🛟 Starting a new edit asks first, so your last edit is never wiped by accident
 
 ---
 

@@ -11,6 +11,12 @@ test('punchline appears at the reveal time, setup first', () => {
   assert.deepEqual(s, [{ time: 0, visible: 1 }, { time: 6, visible: 3 }]);
 });
 
+test('a setup that wraps onto several lines shows every line before the drop', () => {
+  const l = lines([['they said who does', 0], ['she think she is', 0], ['', 1], ['me: exactly who I am', 1]]);
+  const s = stageSchedule(l, { animation: 'pulse', hasPunchline: true, revealTime: 5 });
+  assert.deepEqual(s, [{ time: 0, visible: 2 }, { time: 5, visible: 4 }]);
+});
+
 test('no reveal time shows everything at once', () => {
   const l = lines([['a', 0], ['', 1], ['b', 1]]);
   assert.deepEqual(stageSchedule(l, { animation: 'pulse', hasPunchline: true, revealTime: null }), [{ time: 0, visible: 3 }]);
@@ -80,4 +86,11 @@ test('word by word: long quotes go two words per beat and never run out of times
   assert.equal(stages.length, 20);
   assert.equal(stages[1].time, 0.25);
   for (let i = 1; i < stages.length; i++) assert.ok(stages[i].time > stages[i - 1].time);
+});
+
+test('line by line: the punchline line waits for the drop', () => {
+  const l = lines([['me at 9am', 0, 0], ['', 1], ['me at 9:05', 1, 1]]);
+  const beats = Array.from({ length: 30 }, (_, i) => i * 0.5);
+  const s = stageSchedule(l, { animation: 'lines', hasPunchline: true, revealTime: 6, beatTimes: beats, duration: 15 });
+  assert.deepEqual(s, [{ time: 0, visible: 1 }, { time: 6, visible: 3 }]);
 });

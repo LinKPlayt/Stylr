@@ -225,13 +225,23 @@ export function stageSchedule(lines, { animation, hasPunchline, revealTime, beat
       if (slots.length >= count) break;
     }
     if (!slots.length || slots[0] > 0.05) slots.unshift(0);
-    return visibleCounts.map((visible, k) => ({
+    const stages = visibleCounts.map((visible, k) => ({
       time: slots[Math.min(k, slots.length - 1)] + (k >= slots.length ? (k - slots.length + 1) * 0.5 : 0),
       visible,
     }));
+    // A punchline still lands on the drop, then any further lines follow on the beat.
+    const first = stages.findIndex((st) => lines[st.visible - 1]?.block === 1);
+    if (hasPunchline && revealTime != null && first > 0) {
+      const after = beatTimes.filter((t) => t > revealTime + 0.2 && t < duration - 0.5);
+      stages.slice(first).forEach((st, j) => {
+        st.time = j === 0 ? revealTime : after[j - 1] ?? revealTime + j * 0.5;
+      });
+    }
+    return stages;
   }
   if (hasPunchline && revealTime != null) {
-    const setupLines = lines.findIndex((l) => l.block === 1) - 1; // blank line before punchline
+    // Every setup line shows first; the blank line (tagged block 1) starts the punchline.
+    const setupLines = lines.findIndex((l) => l.block === 1);
     return [{ time: 0, visible: Math.max(1, setupLines) }, { time: revealTime, visible: all }];
   }
   return [{ time: 0, visible: all }];

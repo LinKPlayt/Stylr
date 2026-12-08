@@ -159,6 +159,7 @@
           </div>
 
           <div class="panel" data-panel="cuts">
+            <div class="chips vibes" id="vibes" aria-label="Vibe presets"></div>
             <div class="segmented" data-bind="length">
               <button data-value="15" class="on">15s</button>
               <button data-value="30">30s</button>
@@ -242,6 +243,8 @@
         <div id="export-error" hidden>
           <h3>Export didn't finish</h3>
           <p class="muted" id="export-error-text"></p>
+          <button class="primary" id="export-retry-720" hidden>Try again at 720p</button>
+          <button class="secondary" id="export-retry">Try again</button>
           <button class="secondary" id="export-close">Back to editor</button>
         </div>
       </div>

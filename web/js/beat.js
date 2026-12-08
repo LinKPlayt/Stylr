@@ -273,3 +273,35 @@ export function createTapTempo() {
     return Math.min(200, Math.max(60, Math.round(60000 / avg)));
   };
 }
+
+/**
+ * Fixes a misread beat: 'double' (twice as fast), 'half' (half as fast), 'shift' (move every beat
+ * half a beat later, when it locked onto the off-beat) or 'bar' (move the "1" of the bar along).
+ */
+export function retime(analysis, fix) {
+  const { beatTimes: t, beatStrengths: s = [], downbeatPhase: phase = 0 } = analysis;
+  if (t.length < 2) return analysis;
+  const str = (i) => s[i] ?? 1;
+  if (fix === 'double') {
+    const beatTimes = [], beatStrengths = [];
+    t.forEach((time, i) => {
+      beatTimes.push(time);
+      beatStrengths.push(str(i));
+      if (i < t.length - 1) { beatTimes.push((time + t[i + 1]) / 2); beatStrengths.push((str(i) + str(i + 1)) / 2); }
+    });
+    return { ...analysis, bpm: analysis.bpm * 2, beatTimes, beatStrengths, downbeatPhase: (phase * 2) % 4 };
+  }
+  if (fix === 'half') {
+    if (t.length < 4) return analysis;
+    const keep = phase % 2; // keep the beats the downbeats sit on
+    const idx = t.map((_, i) => i).filter((i) => i % 2 === keep);
+    return { ...analysis, bpm: analysis.bpm / 2, beatTimes: idx.map((i) => t[i]), beatStrengths: idx.map(str), downbeatPhase: Math.floor((phase - keep) / 2) % 4 };
+  }
+  if (fix === 'shift') {
+    const beatTimes = t.slice(0, -1).map((time, i) => (time + t[i + 1]) / 2);
+    const beatStrengths = beatTimes.map((_, i) => (str(i) + str(i + 1)) / 2);
+    return { ...analysis, beatTimes, beatStrengths };
+  }
+  if (fix === 'bar') return { ...analysis, downbeatPhase: (phase + 1) % 4 };
+  return analysis;
+}

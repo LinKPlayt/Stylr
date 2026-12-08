@@ -1,5 +1,5 @@
 import { LOOP_TARGET, extendAnalysis, loopChannels, loopRegion, needsLoop } from './audio.js';
-import { analyzeBeats, createTapTempo, downbeatTimes, gridAnalysis, prepareSamples } from './beat.js';
+import { analyzeBeats, createTapTempo, downbeatTimes, gridAnalysis, prepareSamples, retime } from './beat.js';
 import * as drafts from './drafts.js';
 import { Engine, audioContext, decodeAudio, makeClickBuffer, unlockAudio } from './engine.js';
 import { FX_OPTIONS } from './fx.js';
@@ -23,6 +23,17 @@ const SETTING_OPTIONS = {
   order: { shuffle: 'Mix it up', ordered: 'As added' },
   quality: { 1080: '1080p (best)', 720: '720p (faster)' },
 };
+
+// One-tap looks: cut speed, beat effect, filter and text style together.
+const VIBES = {
+  clean: { label: '✨ Clean', pace: 'auto', fx: 'zoom', look: 'natural', style: { look: 'outline', font: 'heavy', color: 'white', textCase: 'asis', animation: 'pulse' } },
+  hype: { label: '⚡ Hype', pace: 'hype', fx: 'shake', look: 'vivid', style: { look: 'outline', font: 'heavy', color: 'yellow', textCase: 'upper', animation: 'pulse' } },
+  aesthetic: { label: '🌸 Aesthetic', pace: 'chill', fx: 'none', look: 'film', style: { look: 'shadow', font: 'serif', color: 'white', textCase: 'lower', animation: 'words' } },
+  golden: { label: '🌅 Golden hour', pace: 'auto', fx: 'zoom', look: 'golden', style: { look: 'shadow', font: 'rounded', color: 'white', textCase: 'asis', animation: 'lines' } },
+  moody: { label: '🖤 Moody', pace: 'steady', fx: 'flash', look: 'moody', style: { look: 'boxed', font: 'typewriter', color: 'black', textCase: 'lower', animation: 'words' } },
+  vintage: { label: '🎞️ Vintage', pace: 'steady', fx: 'none', look: 'bw', style: { look: 'boxed', font: 'typewriter', color: 'white', textCase: 'lower', animation: 'popIn' } },
+};
+const BEAT_FIXES = { half: '½ speed', double: '2× speed', shift: 'Shift ½ beat', bar: 'Move the “1”' };
 
 const $ = (id) => document.getElementById(id);
 const newSeed = () => Math.floor(Math.random() * 2 ** 31);
@@ -97,6 +108,7 @@ function setSegmented(bind, value) {
 }
 
 function syncControls() {
+  renderVibes();
   setSegmented('length', state.length);
   setSegmented('pace', state.pace);
   document.querySelectorAll('select[data-style]').forEach((s) => { s.value = state.style[s.dataset.style]; });
@@ -129,6 +141,7 @@ function draftWarn(error) {
 }
 
 function saveMetaSoon() {
+  renderVibes();
   clearTimeout(metaTimer);
   metaTimer = setTimeout(() => {
     if (!draftsEnabled || !state.clips.length) return;
@@ -137,7 +150,7 @@ function saveMetaSoon() {
       clips: state.clips.map((c) => ({ id: c.id, name: c.name })),
       sound: state.sound ? {
         name: state.sound.name, artist: state.sound.artist, artwork: state.sound.artwork, kind: state.sound.kind,
-        id: state.sound.id, baseAnalysis: state.sound.baseAnalysis,
+        id: state.sound.id, baseAnalysis: state.sound.baseAnalysis, beatFixes: state.sound.beatFixes ?? [],
       } : null,
       settings: {
         length: state.length, pace: state.pace, manualBpm: state.manualBpm, musicStart: state.musicStart,
@@ -187,7 +200,11 @@ async function resumeDraft() {
       if (blob && baseAnalysis) {
         const decoded = await decodeAudio(await blob.arrayBuffer());
         const { buffer, analysis } = finishSound(decoded, baseAnalysis);
-        state.sound = { ...meta.sound, kind: meta.sound.kind ?? 'file', analysis, baseAnalysis, buffer, file: blob };
+        const beatFixes = meta.sound.beatFixes ?? [];
+        state.sound = {
+          ...meta.sound, kind: meta.sound.kind ?? 'file', baseAnalysis, buffer, file: blob,
+          unfixed: analysis, beatFixes, analysis: beatFixes.reduce(retime, analysis),
+        };
       }
     }
     Object.assign(state, meta.settings ?? {});
@@ -375,7 +392,7 @@ async function importSound(file, meta) {
     const { samples, sampleRate } = prepareSamples(decoded);
     const baseAnalysis = analyzeBeats(samples, sampleRate);
     const { buffer, analysis } = finishSound(decoded, baseAnalysis);
-    state.sound = { ...meta, buffer, analysis, baseAnalysis, file };
+    state.sound = { ...meta, buffer, analysis, baseAnalysis, file, unfixed: analysis, beatFixes: [] };
     state.musicStart = null;
     state.plan = null;
     saveMedia('sound', file);
@@ -523,7 +540,11 @@ function renderSoundPanel() {
         <canvas class="wave" id="wave" width="680" height="72"></canvas>
         <input type="range" id="music-start" min="0" max="${max.toFixed(2)}" step="0.01" value="${Math.min(current, max).toFixed(2)}" ${max <= 0 ? 'disabled' : ''}>
         <div class="row-buttons"><button class="small" id="music-auto">✨ Auto: best part</button><button class="small" id="music-change">🎵 Change song</button></div>
+        <div class="row-label"><span>Cuts not on the beat?</span>${state.sound.beatFixes?.length ? '<button class="link" id="beat-reset">Reset</button>' : ''}</div>
+        <div class="chips beat-fix">${Object.entries(BEAT_FIXES).map(([k, l]) => `<button class="chip" data-fix="${k}">${l}</button>`).join('')}</div>
       </div>`;
+    panel.querySelectorAll('[data-fix]').forEach((b) => { b.onclick = () => fixBeat(b.dataset.fix); });
+    if ($('beat-reset')) $('beat-reset').onclick = () => fixBeat(null);
     const slider = $('music-start');
     drawWave(current);
     slider.oninput = () => { $('start-label').textContent = formatTime(Number(slider.value)); drawWave(Number(slider.value)); };
@@ -546,6 +567,18 @@ function renderSoundPanel() {
     wireBpm(panel, 'panel-bpm', () => rebuild());
     $('music-change').onclick = () => show('sound');
   }
+}
+
+/** Corrects a misread tempo or beat position; null undoes every fix. */
+function fixBeat(fix) {
+  const sound = state.sound;
+  if (!sound) return;
+  sound.beatFixes = fix ? [...(sound.beatFixes ?? []), fix] : [];
+  sound.analysis = sound.beatFixes.reduce(retime, sound.unfixed ?? sound.analysis);
+  state.musicStart = null; // the old start may no longer be on a downbeat
+  saveMetaSoon();
+  rebuild();
+  toast(fix ? `${BEAT_FIXES[fix]}: now ${Math.round(sound.analysis.bpm)} BPM.` : 'Back to the beat stylr found.');
 }
 
 /** Song energy per beat (taller = louder), with the part used by the edit highlighted. */
@@ -652,6 +685,33 @@ async function runAI() {
 }
 
 // ---------- editor ----------
+
+const vibeMatches = (v) => state.pace === v.pace && state.fx === v.fx && state.look === v.look
+  && Object.entries(v.style).every(([k, val]) => state.style[k] === val);
+
+function renderVibes() {
+  const box = $('vibes');
+  if (!box.childElementCount) {
+    for (const [key, vibe] of Object.entries(VIBES)) {
+      const chip = document.createElement('button');
+      chip.className = 'chip';
+      chip.dataset.vibe = key;
+      chip.textContent = vibe.label;
+      chip.addEventListener('click', () => applyVibe(key));
+      box.appendChild(chip);
+    }
+  }
+  box.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', vibeMatches(VIBES[c.dataset.vibe])));
+}
+
+function applyVibe(key) {
+  const vibe = VIBES[key];
+  Object.assign(state, { pace: vibe.pace, fx: vibe.fx, look: vibe.look });
+  state.style = { ...state.style, ...vibe.style };
+  syncControls();
+  saveMetaSoon();
+  rebuild();
+}
 
 function effectiveAnalysis() {
   return state.sound ? state.sound.analysis : gridAnalysis(state.manualBpm, state.length + 2);
@@ -847,6 +907,7 @@ async function exportVideo() {
     $('export-progress').hidden = true;
     $('export-error').hidden = false;
     $('export-error-text').textContent = error.message || 'Something went wrong while rendering.';
+    $('export-retry-720').hidden = state.quality !== '1080' || exportCancelled;
   } finally {
     try { await wakeLock?.release(); } catch {}
     wakeLock = null;
@@ -977,6 +1038,7 @@ $('text-size').addEventListener('input', (e) => {
 $('guides').addEventListener('change', (e) => engine.setOptions({ showGuides: e.target.checked }));
 
 $('start').addEventListener('click', () => {
+  if (!$('resume').hidden && !confirm('Start a new edit? Your last edit will be replaced.')) return;
   resetEdit();
   drafts.clearDraft().catch(() => {});
   show('clips');
@@ -1113,6 +1175,14 @@ $('remix-export').addEventListener('click', async () => {
 });
 $('keep-editing').addEventListener('click', closeExportSheet);
 $('export-close').addEventListener('click', closeExportSheet);
+$('export-retry').addEventListener('click', () => exportVideo());
+$('export-retry-720').addEventListener('click', () => {
+  // Older iPhones can run out of memory recording 1080p: 720p is lighter and still sharp.
+  state.quality = '720';
+  syncControls();
+  saveMetaSoon();
+  exportVideo();
+});
 $('export-cancel').addEventListener('click', closeExportSheet);
 $('new-edit').addEventListener('click', () => { $('export-sheet').hidden = true; show('home'); });
 
