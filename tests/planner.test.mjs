@@ -81,3 +81,14 @@ test('segmentIndexAt finds the playing shot', () => {
 test('no clips throws', () => {
   assert.throws(() => plan({ clipList: [] }));
 });
+
+test('"as added" order cycles clips in the order they were added', () => {
+  const p = makePlan({ clips, analysis: gridAnalysis(120, 60), targetLength: 15, beatsPerCut: 2, seed: 1, ordered: true });
+  assert.deepEqual(p.segments.slice(0, 6).map((s) => s.clipId), ['a', 'b', 'c', 'a', 'b', 'c']);
+});
+
+test('a chosen song start is respected', () => {
+  const p = makePlan({ clips, analysis: gridAnalysis(120, 60), targetLength: 15, beatsPerCut: 2, seed: 1, musicStart: 20 });
+  assert.equal(p.musicStart, 20);
+  assert.equal(p.duration, 15);
+});

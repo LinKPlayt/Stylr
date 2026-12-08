@@ -1,5 +1,6 @@
-// Quote rendering. Text is drawn once into an image at full 1080×1920 resolution, then
-// composited (with beat pulse / pop-in) onto every frame, in the preview and in the export.
+// Quote rendering. Text is laid out once at full 1080×1920 resolution, rendered into one
+// image per "stage" (for punchlines and line-by-line reveals), then composited with motion
+// onto every frame, identically in the preview and the export.
 
 export const CANVAS_W = 1080;
 export const CANVAS_H = 1920;
@@ -7,12 +8,27 @@ export const CANVAS_H = 1920;
 export const STYLE_OPTIONS = {
   look: { outline: 'Outline', shadow: 'Shadow', boxed: 'Boxed' },
   font: { heavy: 'Bold', rounded: 'Rounded', serif: 'Serif', typewriter: 'Typewriter' },
-  position: { top: 'Top', center: 'Center', lower: 'Lower' },
-  animation: { pulse: 'Beat pulse', popIn: 'Pop in', none: 'Static' },
+  color: { white: 'White', yellow: 'Yellow', pink: 'Pink', black: 'Black' },
+  textCase: { asis: 'As typed', lower: 'lowercase', upper: 'UPPERCASE' },
+  position: { top: 'Top', center: 'Center', lower: 'Lower', custom: 'Custom' },
+  animation: { pulse: 'Beat pulse', lines: 'Line by line', popIn: 'Pop in', none: 'Static' },
 };
 
 // Kept clear of TikTok/Reels UI: top bar, right-side buttons, bottom caption.
-const ANCHOR_Y = { top: 0.24, center: 0.46, lower: 0.64 };
+export const POSITION_Y = { top: 0.24, center: 0.46, lower: 0.64 };
+const SAFE_MARGIN = CANVAS_H * 0.09;
+
+const COLORS = {
+  white: { fill: '#ffffff', ink: '#000000' },
+  yellow: { fill: '#ffe14d', ink: '#000000' },
+  pink: { fill: '#ff4f9a', ink: '#000000' },
+  black: { fill: '#111111', ink: '#ffffff' },
+};
+
+export const DEFAULT_STYLE = {
+  look: 'outline', font: 'heavy', color: 'white', textCase: 'asis',
+  position: 'center', y: POSITION_Y.center, size: 1, animation: 'pulse',
+};
 
 function fontFor(name, size) {
   switch (name) {
@@ -23,20 +39,53 @@ function fontFor(name, size) {
   }
 }
 
-function wrapLines(ctx, text, maxWidth) {
+function applyCase(text, textCase) {
+  if (textCase === 'lower') return text.toLowerCase();
+  if (textCase === 'upper') return text.toUpperCase();
+  return text;
+}
+
+function wrap(ctx, paragraph, maxWidth) {
+  const words = paragraph.split(/\s+/).filter(Boolean);
+  if (!words.length) return [''];
   const lines = [];
-  for (const paragraph of text.split('\n')) {
-    const words = paragraph.split(/\s+/).filter(Boolean);
-    if (!words.length) { lines.push(''); continue; }
-    let line = words[0];
-    for (const word of words.slice(1)) {
-      const candidate = `${line} ${word}`;
-      if (ctx.measureText(candidate).width <= maxWidth) line = candidate;
-      else { lines.push(line); line = word; }
-    }
-    lines.push(line);
+  let line = words[0];
+  for (const word of words.slice(1)) {
+    const candidate = `${line} ${word}`;
+    if (ctx.measureText(candidate).width <= maxWidth) line = candidate;
+    else { lines.push(line); line = word; }
   }
+  lines.push(line);
   return lines;
+}
+
+/**
+ * Lays out blocks of text (block 0 = quote, block 1 = punchline) separated by a blank line.
+ * Returns wrapped lines tagged with their block, plus measurements.
+ */
+export function layoutText(blocks, style, width = CANVAS_W) {
+  const chars = blocks.join(' ').length;
+  const base = chars < 90 ? 0.06 : chars < 160 ? 0.051 : 0.044;
+  const size = Math.round(width * base * (style.size ?? 1));
+  const padding = Math.round(size * 0.55);
+  const lineHeight = Math.round(size * 1.22);
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = fontFor(style.font, size);
+  const lines = [];
+  let para = 0;
+  blocks.forEach((block, b) => {
+    if (b > 0) lines.push({ text: '', block: b, para: -1 });
+    for (const paragraph of block.split('\n')) {
+      for (const text of wrap(ctx, paragraph, width * 0.82)) lines.push({ text, block: b, para });
+      para++;
+    }
+  });
+  const textWidth = Math.ceil(Math.max(1, ...lines.map((l) => ctx.measureText(l.text).width)));
+  return {
+    lines, size, padding, lineHeight,
+    width: textWidth + padding * 2,
+    height: lines.length * lineHeight + padding * 2,
+  };
 }
 
 function roundedRect(ctx, x, y, w, h, r) {
@@ -49,80 +98,123 @@ function roundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-/** Renders text into a transparent canvas sized to fit it. */
-export function renderTextImage(text, style, width = CANVAS_W) {
-  const size = Math.round(width * (text.length < 90 ? 0.06 : text.length < 160 ? 0.051 : 0.044));
-  const padding = Math.round(size * 0.55);
-  const lineHeight = Math.round(size * 1.22);
-  const maxWidth = width * 0.82;
-
-  const measure = document.createElement('canvas').getContext('2d');
-  measure.font = fontFor(style.font, size);
-  const lines = wrapLines(measure, text, maxWidth);
-  const textWidth = Math.ceil(Math.max(...lines.map((l) => measure.measureText(l).width), 1));
-
+/** Renders the first `visible` lines of a layout. Every stage has the same size. */
+export function renderStage(layout, style, visible = Infinity) {
+  const { lines, size, padding, lineHeight, width, height } = layout;
+  const colors = COLORS[style.color] ?? COLORS.white;
   const canvas = document.createElement('canvas');
-  canvas.width = textWidth + padding * 2;
-  canvas.height = lines.length * lineHeight + padding * 2;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
   ctx.font = fontFor(style.font, size);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
 
-  if (style.look === 'boxed') {
-    ctx.fillStyle = '#fff';
+  let shown = Math.min(visible, lines.length);
+  while (shown > 0 && !lines[shown - 1].text) shown--; // don't box trailing blank lines
+
+  if (style.look === 'boxed' && shown > 0) {
+    ctx.fillStyle = colors.fill;
     const inset = padding * 0.35;
-    roundedRect(ctx, inset, inset, canvas.width - inset * 2, canvas.height - inset * 2, size * 0.4);
+    roundedRect(ctx, inset, inset, width - inset * 2, shown * lineHeight + (padding - inset) * 2, size * 0.4);
     ctx.fill();
   }
 
-  lines.forEach((line, i) => {
-    if (!line) return;
-    const x = canvas.width / 2;
+  for (let i = 0; i < shown; i++) {
+    const { text } = lines[i];
+    if (!text) continue;
+    const x = width / 2;
     const y = padding + (i + 0.5) * lineHeight;
+    ctx.save();
     if (style.look === 'outline') {
-      ctx.strokeStyle = '#000';
+      ctx.strokeStyle = colors.ink;
       ctx.lineWidth = size * 0.14;
-      ctx.strokeText(line, x, y);
-      ctx.fillStyle = '#fff';
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = colors.fill;
     } else if (style.look === 'shadow') {
-      ctx.shadowColor = 'rgba(0,0,0,0.75)';
+      ctx.shadowColor = colors.ink === '#000000' ? 'rgba(0,0,0,0.75)' : 'rgba(255,255,255,0.6)';
       ctx.shadowBlur = size * 0.3;
       ctx.shadowOffsetY = size * 0.05;
-      ctx.fillStyle = '#fff';
+      ctx.fillStyle = colors.fill;
     } else {
-      ctx.fillStyle = '#000';
+      ctx.fillStyle = colors.ink;
     }
-    ctx.fillText(line, x, y);
-  });
+    ctx.fillText(text, x, y);
+    ctx.restore();
+  }
   return canvas;
 }
 
-/**
- * The rendered quote and where it sits on the canvas. With a punchline and a reveal time,
- * `setup` is shown first and `full` (setup + punchline) replaces it on the reveal downbeat.
- */
-export function buildOverlay(quote, style, revealTime) {
-  if (!quote || !quote.text?.trim()) return null;
-  const text = quote.text.trim();
-  const punchline = quote.punchline?.trim();
-  let setup, full = null, reveal = null;
-  if (punchline && revealTime != null) {
-    setup = renderTextImage(text, style);
-    full = renderTextImage(`${text}\n\n${punchline}`, style);
-    reveal = revealTime;
-  } else {
-    setup = renderTextImage(punchline ? `${text}\n\n${punchline}` : text, style);
+/** When each stage of the text appears. Pure: depends only on line structure and timing. */
+export function stageSchedule(lines, { animation, hasPunchline, revealTime, beatTimes = [], duration = Infinity }) {
+  const all = lines.length;
+  if (animation === 'lines') {
+    // Reveal each line as typed (a wrapped sentence stays together). A single long sentence
+    // falls back to revealing one wrapped line at a time.
+    const paragraphs = new Set(lines.filter((l) => l.text && l.para >= 0).map((l) => l.para));
+    const visibleCounts = [];
+    lines.forEach((l, i) => {
+      if (!l.text) return;
+      const next = lines[i + 1];
+      const endOfUnit = paragraphs.size < 2 || !next || next.para !== l.para;
+      if (endOfUnit) visibleCounts.push(i + 1);
+    });
+    const count = visibleCounts.length;
+    let slots = [];
+    for (const step of [count >= 4 ? 2 : 4, 1]) {
+      slots = beatTimes.filter((t, i) => i % step === 0 && t < duration - 0.5);
+      if (slots.length >= count) break;
+    }
+    if (!slots.length || slots[0] > 0.05) slots.unshift(0);
+    return visibleCounts.map((visible, k) => ({
+      time: slots[Math.min(k, slots.length - 1)] + (k >= slots.length ? (k - slots.length + 1) * 0.5 : 0),
+      visible,
+    }));
   }
-  // Lay out using the final (biggest) block so the setup doesn't jump when the punchline lands.
-  const ref = full ?? setup;
-  const w = Math.max(setup.width, ref.width);
-  const h = ref.height;
-  const margin = CANVAS_H * 0.09;
-  const centered = CANVAS_H * ANCHOR_Y[style.position] - h / 2;
-  const y = Math.min(Math.max(margin, centered), Math.max(margin, CANVAS_H - margin - h));
-  return { setup, full, revealTime: reveal, frame: { x: (CANVAS_W - w) / 2, y, w, h } };
+  if (hasPunchline && revealTime != null) {
+    const setupLines = lines.findIndex((l) => l.block === 1) - 1; // blank line before punchline
+    return [{ time: 0, visible: Math.max(1, setupLines) }, { time: revealTime, visible: all }];
+  }
+  return [{ time: 0, visible: all }];
+}
+
+/**
+ * @param quote {text, punchline?}
+ * @param timing {revealTime, beatTimes, duration} relative to the edit
+ */
+export function buildOverlay(quote, style, timing = {}) {
+  if (!quote || !quote.text?.trim()) return null;
+  const blocks = [applyCase(quote.text.trim(), style.textCase)];
+  const punchline = quote.punchline?.trim();
+  if (punchline) blocks.push(applyCase(punchline, style.textCase));
+  const layout = layoutText(blocks, style);
+  const schedule = stageSchedule(layout.lines, { ...timing, animation: style.animation, hasPunchline: Boolean(punchline) });
+  const stages = schedule.map(({ time, visible }) => ({ time, image: renderStage(layout, style, visible) }));
+  const overlay = { stages, frame: { x: (CANVAS_W - layout.width) / 2, y: 0, w: layout.width, h: layout.height } };
+  moveOverlay(overlay, style.y ?? POSITION_Y[style.position] ?? POSITION_Y.center);
+  return overlay;
+}
+
+/** Re-centres the overlay at `yFraction` of the canvas height, kept inside the safe area. */
+export function moveOverlay(overlay, yFraction) {
+  const { frame } = overlay;
+  const centered = CANVAS_H * yFraction - frame.h / 2;
+  frame.y = Math.min(Math.max(SAFE_MARGIN, centered), Math.max(SAFE_MARGIN, CANVAS_H - SAFE_MARGIN - frame.h));
+  return overlay;
+}
+
+export function overlayContains(overlay, x, y, slop = 40) {
+  if (!overlay) return false;
+  const { frame } = overlay;
+  return x >= frame.x - slop && x <= frame.x + frame.w + slop && y >= frame.y - slop && y <= frame.y + frame.h + slop;
+}
+
+/** Times the text pops: stage changes, plus every downbeat for the pulse animation. */
+export function pulseTimesFor(overlay, animation, downbeatTimes) {
+  const stageTimes = (overlay?.stages ?? []).map((s) => s.time).filter((t) => t > 0);
+  const times = animation === 'pulse' ? [...downbeatTimes, ...stageTimes] : stageTimes;
+  return [...new Set(times)].sort((a, b) => a - b);
 }
 
 const PULSE_PEAK = 1.07, PULSE_DECAY = 0.18, POP_DURATION = 0.35;
@@ -133,7 +225,7 @@ export function textScale(t, animation, pulseTimes) {
     const x = Math.max(0, t) / POP_DURATION - 1;
     return 0.6 + 0.4 * (1 + 2.70158 * x * x * x + 1.70158 * x * x); // ease-out-back
   }
-  if (animation === 'pulse') {
+  if (animation === 'pulse' || animation === 'lines') {
     let last = null;
     for (const p of pulseTimes) { if (p <= t) last = p; else break; }
     if (last == null || t - last >= PULSE_DECAY) return 1;
@@ -149,15 +241,46 @@ export function textOpacity(t, animation) {
 /** Draws the overlay for time t. `ctx` is already scaled to 1080×1920 units. */
 export function drawOverlay(ctx, overlay, t, animation, pulseTimes) {
   if (!overlay) return;
-  const { frame } = overlay;
+  const { frame, stages } = overlay;
+  let stage = stages[0];
+  for (const s of stages) if (s.time <= t) stage = s;
   const scale = textScale(t, animation, pulseTimes);
-  const alpha = textOpacity(t, animation);
-  const image = overlay.full && t >= overlay.revealTime ? overlay.full : overlay.setup;
   ctx.save();
-  ctx.globalAlpha = alpha;
+  ctx.globalAlpha = textOpacity(t, animation);
   ctx.translate(frame.x + frame.w / 2, frame.y + frame.h / 2);
   ctx.scale(scale, scale);
-  // Images are pinned to the top of the frame.
-  ctx.drawImage(image, -image.width / 2, -frame.h / 2);
+  ctx.drawImage(stage.image, -frame.w / 2, -frame.h / 2);
+  ctx.restore();
+}
+
+/** Areas TikTok/Reels cover with their own UI (preview only). */
+export function drawSafeZones(ctx) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 61, 135, 0.22)';
+  ctx.strokeStyle = 'rgba(255, 61, 135, 0.8)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([14, 10]);
+  const zones = [
+    [0, 0, CANVAS_W, CANVAS_H * 0.08, 'top bar'],
+    [CANVAS_W * 0.86, CANVAS_H * 0.38, CANVAS_W * 0.14, CANVAS_H * 0.42, 'buttons'],
+    [0, CANVAS_H * 0.8, CANVAS_W, CANVAS_H * 0.2, 'caption & sound'],
+  ];
+  ctx.font = '600 30px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const [x, y, w, h, label] of zones) {
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeRect(x, y, w, h);
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    if (w < h) {
+      ctx.translate(x + w / 2, y + h / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText(label, 0, 0);
+    } else {
+      ctx.fillText(label, x + w / 2, y + h / 2);
+    }
+    ctx.restore();
+  }
   ctx.restore();
 }

@@ -33,6 +33,7 @@
             <button data-value="45">45s</button>
           </div>
           <button class="primary" id="start">✨ New edit</button>
+          <button class="secondary" id="resume" hidden>↩︎ Continue last edit</button>
           <p class="install-hint" id="install-hint" hidden>
             Tip: tap <b>Share</b> → <b>Add to Home Screen</b> to use stylr like an app.
           </p>
@@ -119,7 +120,10 @@
         <div class="chips" id="categories"></div>
         <div class="quote-list" id="quote-list"></div>
       </div>
-      <footer class="bottombar"><button class="primary" id="quote-next" disabled>Next: preview your edit</button></footer>
+      <footer class="bottombar">
+        <button class="primary" id="quote-next" disabled>Next: preview your edit</button>
+        <button class="link skip" id="quote-skip">No text, just the edit</button>
+      </footer>
     </section>
 
     <!-- EDITOR -->
@@ -133,23 +137,60 @@
           <canvas id="canvas"></canvas>
           <button class="play-overlay" id="play-overlay" aria-label="Play">▶</button>
         </div>
+        <div class="timeline" id="timeline"><div class="timeline-fill" id="timeline-fill"></div></div>
         <div class="controls">
-          <div class="segmented" data-bind="length">
-            <button data-value="15" class="on">15s</button>
-            <button data-value="30">30s</button>
-            <button data-value="45">45s</button>
+          <div class="tabs" role="tablist">
+            <button class="tab on" data-tab="cuts">Cuts</button>
+            <button class="tab" data-tab="text">Text</button>
+            <button class="tab" data-tab="sound">Sound</button>
+            <button class="tab" data-tab="more">More</button>
           </div>
-          <div class="segmented" data-bind="pace">
-            <button data-value="chill">Chill</button>
-            <button data-value="steady" class="on">Steady</button>
-            <button data-value="hype">Hype</button>
+
+          <div class="panel" data-panel="cuts">
+            <div class="segmented" data-bind="length">
+              <button data-value="15" class="on">15s</button>
+              <button data-value="30">30s</button>
+              <button data-value="45">45s</button>
+            </div>
+            <div class="segmented" data-bind="pace">
+              <button data-value="chill">Chill</button>
+              <button data-value="steady" class="on">Steady</button>
+              <button data-value="hype">Hype</button>
+            </div>
+            <div class="selects two">
+              <label><span>Beat effect</span><select data-setting="fx"></select></label>
+              <label><span>Clip order</span><select data-setting="order"></select></label>
+            </div>
           </div>
-          <div class="selects">
-            <label><span>Look</span><select data-style="look"></select></label>
-            <label><span>Font</span><select data-style="font"></select></label>
-            <label><span>Place</span><select data-style="position"></select></label>
-            <label><span>Motion</span><select data-style="animation"></select></label>
+
+          <div class="panel" data-panel="text" hidden>
+            <div class="selects">
+              <label><span>Look</span><select data-style="look"></select></label>
+              <label><span>Font</span><select data-style="font"></select></label>
+              <label><span>Color</span><select data-style="color"></select></label>
+              <label><span>Case</span><select data-style="textCase"></select></label>
+            </div>
+            <div class="selects three">
+              <label><span>Motion</span><select data-style="animation"></select></label>
+              <label><span>Place</span><select data-style="position"></select></label>
+              <label class="range"><span>Size</span><input type="range" id="text-size" min="0.7" max="1.5" step="0.05" value="1"></label>
+            </div>
+            <p class="hint">Tip: drag the text on the video to move it.</p>
           </div>
+
+          <div class="panel" data-panel="sound" hidden>
+            <div id="sound-panel"></div>
+          </div>
+
+          <div class="panel" data-panel="more" hidden>
+            <div class="selects two">
+              <label><span>Export quality</span><select data-setting="quality"></select></label>
+              <label class="toggle"><span>Safe zones</span><input type="checkbox" id="guides"><b>Show</b></label>
+            </div>
+            <button class="secondary slim" data-go="quote">✏️ Change the text</button>
+            <button class="secondary slim" data-go="clips">🎞️ Change clips</button>
+          </div>
+
           <div class="row">
             <button class="secondary" id="remix">🔀 Remix</button>
             <button class="primary" id="export">Export</button>
@@ -172,6 +213,11 @@
           <button class="primary" id="share">Save to Photos / Share</button>
           <a class="secondary as-button" id="download" download>Download file</a>
           <p class="muted small-print">On the share sheet, tap <b>Save Video</b> to put it in Photos, or pick TikTok/Instagram to post directly.</p>
+          <div class="caption-card">
+            <div class="caption-head"><b>Caption ideas</b><button class="link" id="caption-more">↻ New ideas</button></div>
+            <div id="caption-list" class="caption-list"></div>
+            <p class="muted small-print">Tap a caption to copy it with the hashtags, then paste it when you post.</p>
+          </div>
           <div class="row">
             <button class="secondary" id="keep-editing">Keep editing</button>
             <button class="secondary" id="new-edit">New edit</button>

@@ -1,8 +1,8 @@
 // Offline support. Network-first so updates show up right away; cached copy when offline.
-const CACHE = 'stylr-v1';
+const CACHE = 'stylr-v2';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'quotes.json',
-  'js/app.js', 'js/beat.js', 'js/engine.js', 'js/planner.js', 'js/quotes.js', 'js/text.js',
+  'js/app.js', 'js/beat.js', 'js/drafts.js', 'js/engine.js', 'js/fx.js', 'js/planner.js', 'js/quotes.js', 'js/text.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 

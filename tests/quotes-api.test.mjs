@@ -53,3 +53,15 @@ test('ignores unknown vibes and trims long topics', async () => {
   assert.match(prompt, /funny/);
   assert.ok(!prompt.includes('x'.repeat(81)));
 });
+
+test('blocks other websites from using the free AI allowance', async () => {
+  const env = { AI: { run: async () => ({ response: '[{"text":"ok"}]' }) } };
+  const request = new Request('https://stylr-app.pages.dev/api/quotes', {
+    method: 'POST', body: '{}', headers: { origin: 'https://evil.example' },
+  });
+  assert.equal((await onRequestPost({ request, env })).status, 403);
+  const same = new Request('https://stylr-app.pages.dev/api/quotes', {
+    method: 'POST', body: '{}', headers: { origin: 'https://stylr-app.pages.dev' },
+  });
+  assert.equal((await onRequestPost({ request: same, env })).status, 200);
+});

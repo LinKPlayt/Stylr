@@ -1,7 +1,8 @@
 // Plays an edit plan in real time onto a canvas (video + quote) with the music, and records
 // it with MediaRecorder. Real-time rendering is what Safari on iPhone supports reliably.
+import { fxAt } from './fx.js';
 import { segmentIndexAt } from './planner.js';
-import { CANVAS_W, drawOverlay } from './text.js';
+import { CANVAS_W, drawOverlay, drawSafeZones } from './text.js';
 
 let audioCtx = null;
 
@@ -30,6 +31,25 @@ export function decodeAudio(arrayBuffer) {
   });
 }
 
+/** A click track (accented downbeats) so "no sound" edits can be previewed with a beat. */
+export function makeClickBuffer(plan) {
+  const ctx = audioContext();
+  const rate = ctx.sampleRate;
+  const buffer = ctx.createBuffer(1, Math.ceil((plan.duration + 0.5) * rate), rate);
+  const data = buffer.getChannelData(0);
+  const downbeats = new Set(plan.downbeatTimes.map((t) => t.toFixed(3)));
+  for (const t of plan.beatTimes) {
+    const accent = downbeats.has(t.toFixed(3));
+    const freq = accent ? 1600 : 1000;
+    const start = Math.floor(t * rate);
+    const length = Math.floor(0.03 * rate);
+    for (let i = 0; i < length && start + i < data.length; i++) {
+      data[start + i] += Math.sin((2 * Math.PI * freq * i) / rate) * Math.exp(-i / (0.006 * rate)) * (accent ? 0.6 : 0.35);
+    }
+  }
+  return buffer;
+}
+
 export function pickRecordingType() {
   if (typeof MediaRecorder === 'undefined') return null;
   const types = [
@@ -51,6 +71,9 @@ export class Engine {
     this.frameCtx = this.frameCanvas.getContext('2d');
     this.plan = null;
     this.overlay = null;
+    this.fx = 'none';
+    this.showGuides = false;
+    this.recording = false;
     this.playing = false;
     this.onTime = null;
     this.onStateChange = null;
@@ -59,16 +82,18 @@ export class Engine {
   }
 
   setResolution(width) {
+    if (this.canvas.width === width) return;
     const height = Math.round((width * 16) / 9);
     for (const c of [this.canvas, this.frameCanvas]) { c.width = width; c.height = height; }
     this.frameCtx.fillStyle = '#000';
     this.frameCtx.fillRect(0, 0, width, height);
   }
 
-  /** @param {{plan, clips, audioBuffer, overlay, animation, pulseTimes}} edit */
+  /** @param {{plan, clips, audioBuffer, clickBuffer, overlay, animation, pulseTimes, fx}} edit */
   configure(edit) {
     this.stop();
     Object.assign(this, edit);
+    this.cutTimes = edit.plan.segments.map((s) => s.timelineStart).filter((t) => t > 0);
     const byId = new Map(edit.clips.map((c) => [c.id, c]));
     const uses = new Map();
     // Each segment gets a <video> element. A clip used back-to-back alternates between two
@@ -83,7 +108,18 @@ export class Engine {
 
   setOverlay(overlay, animation, pulseTimes) {
     Object.assign(this, { overlay, animation, pulseTimes });
-    if (!this.playing) this._composite(this.stillTime ?? 0);
+    this.redraw();
+  }
+
+  /** Live options that don't need a rebuild. */
+  setOptions(options) {
+    Object.assign(this, options);
+    this.redraw();
+  }
+
+  /** Repaints the paused frame (e.g. while dragging the text). */
+  redraw() {
+    if (!this.playing && this.plan) this._composite(this.stillTime ?? 0);
   }
 
   /** Shows a still frame (used before the first play and after settings change). */
@@ -116,10 +152,12 @@ export class Engine {
     this._enterSegment(0, 0, false);
 
     const ctx = audioContext();
-    this.useAudioClock = Boolean(this.audioBuffer) && ctx.state === 'running';
-    if (this.audioBuffer) {
+    // Exports only ever contain the song; the metronome is a preview aid.
+    const buffer = this.audioBuffer ?? (this.recording ? null : this.clickBuffer);
+    this.useAudioClock = Boolean(buffer) && ctx.state === 'running';
+    if (buffer) {
       const source = ctx.createBufferSource();
-      source.buffer = this.audioBuffer;
+      source.buffer = buffer;
       const gain = ctx.createGain();
       source.connect(gain);
       gain.connect(ctx.destination);
@@ -129,7 +167,7 @@ export class Engine {
       const fade = Math.min(0.35, duration);
       gain.gain.setValueAtTime(1, start + duration - fade);
       gain.gain.linearRampToValueAtTime(0, start + duration);
-      source.start(start, musicStart, duration);
+      source.start(start, this.audioBuffer ? musicStart : 0, duration);
       this.source = source;
       this.audioOrigin = start;
     }
@@ -171,9 +209,11 @@ export class Engine {
     this.recorder = recorder;
     this.onProgress = onProgress;
     this.cancelled = false;
+    this.recording = true;
     this.play({ loop: false });
     await stopped;
 
+    this.recording = false;
     stream.getTracks().forEach((t) => t.stop());
     this.recordDestination = null;
     this.recorder = null;
@@ -263,11 +303,25 @@ export class Engine {
 
   _composite(t) {
     const { ctx, canvas } = this;
+    const W = canvas.width, H = canvas.height;
+    const fx = fxAt(t, this.fx, this.cutTimes ?? [], this.plan?.downbeatTimes ?? []);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (fx.scale !== 1 || fx.dx || fx.dy) {
+      const k = W / CANVAS_W;
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, W, H);
+      ctx.setTransform(fx.scale, 0, 0, fx.scale, W / 2 - (W / 2) * fx.scale + fx.dx * k, H / 2 - (H / 2) * fx.scale + fx.dy * k);
+    }
     ctx.drawImage(this.frameCanvas, 0, 0);
-    const k = canvas.width / CANVAS_W;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (fx.flash > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${fx.flash})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    const k = W / CANVAS_W;
     ctx.setTransform(k, 0, 0, k, 0, 0);
     drawOverlay(ctx, this.overlay, t, this.animation, this.pulseTimes ?? []);
+    if (this.showGuides && !this.recording) drawSafeZones(ctx);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 

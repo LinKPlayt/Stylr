@@ -31,9 +31,9 @@ function shuffled(list, random) {
 
 /**
  * @param {{clips: {id: string, duration: number}[], analysis: object, targetLength: number,
- *          beatsPerCut: number, seed: number, musicStart?: number, minimumShot?: number}} input
+ *          beatsPerCut: number, seed: number, musicStart?: number, ordered?: boolean}} input
  */
-export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, musicStart, minimumShot = 0.35, maxStretch = 2 }) {
+export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, musicStart, ordered = false, minimumShot = 0.35, maxStretch = 2 }) {
   const usable = clips.filter((c) => c.duration > 0.1);
   if (!usable.length) throw new Error('Add at least one video first.');
 
@@ -73,7 +73,9 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
   let lastId = null;
   const cursors = new Map();
 
+  let orderIndex = 0;
   const nextClip = (shotLength) => {
+    if (ordered) return usable[orderIndex++ % usable.length]; // "as added" order
     if (!queue.length || (usable.length > 1 && queue.every((c) => c.id === lastId))) {
       queue = [...shuffled(usable, random), ...queue];
     }
