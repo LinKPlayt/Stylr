@@ -164,8 +164,9 @@
               <button data-value="45">45s</button>
             </div>
             <div class="segmented" data-bind="pace">
+              <button data-value="auto" class="on">Auto</button>
               <button data-value="chill">Chill</button>
-              <button data-value="steady" class="on">Steady</button>
+              <button data-value="steady">Steady</button>
               <button data-value="hype">Hype</button>
             </div>
             <div class="selects two">
@@ -218,6 +219,7 @@
           <div class="bar"><div class="bar-fill" id="export-bar"></div></div>
           <p class="muted" id="export-pct">0%</p>
           <p class="muted small-print">Keep stylr open on screen until it finishes. It records in real time, so a 15s edit takes about 15s.</p>
+          <button class="link" id="export-cancel">Cancel</button>
         </div>
         <div id="export-done" hidden>
           <h3>Your edit is ready 🎉</h3>

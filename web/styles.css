@@ -196,7 +196,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .caption-head .link { padding: 0; font-size: 14px; }
 .caption-list { display: flex; flex-direction: column; gap: 6px; }
 .caption { text-align: left; background: rgba(0, 0, 0, 0.3); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
-.caption small { display: block; color: var(--muted); margin-top: 4px; font-size: 12px; }
+.caption small { display: block; white-space: pre-line; color: var(--muted); margin-top: 4px; font-size: 12px; }
 .caption.copied { outline: 2px solid var(--pink); }
 
 /* Song search */

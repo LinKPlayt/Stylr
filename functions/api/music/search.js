@@ -1,5 +1,5 @@
 // GET /api/music/search?q=… → songs with 30-second previews, from Apple's free iTunes Search
-// API and Deezer's free API (no keys). Results are cached at the edge for a day.
+// API and Deezer's free API (no keys). Results are cached at the edge for 10 minutes.
 import { clean, guardRequest, json } from '../../../lib/ai.js';
 
 const ART = (url) => (url ? url.replace(/\/\d+x\d+bb\./, '/300x300bb.') : null);
@@ -33,7 +33,7 @@ export function fromDeezer(data) {
 }
 
 async function getJson(url) {
-  const response = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'stylr/1.0 (+https://stylr-app.pages.dev)' }, cf: { cacheTtl: 3600 } });
+  const response = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'stylr/1.0 (+https://stylr-app.pages.dev)' }, cf: { cacheTtl: 300 } });
   if (!response.ok) throw new Error(`upstream ${response.status}`);
   return response.json();
 }
@@ -71,7 +71,8 @@ export async function onRequestGet({ request, waitUntil }) {
   const { results, source } = await searchSongs(q, country);
   if (!source) return json({ error: 'Song search is unavailable right now. Try again in a minute.', results: [] }, 502);
   const response = new Response(JSON.stringify({ results, source }), {
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=3600' },
+    // Short: Deezer's preview links expire (the preview endpoint can refresh them by id).
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=600' },
   });
   if (cache) waitUntil?.(cache.put(key, response.clone()).catch(() => {}));
   return response;

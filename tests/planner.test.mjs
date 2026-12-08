@@ -92,3 +92,31 @@ test('a chosen song start is respected', () => {
   assert.equal(p.musicStart, 20);
   assert.equal(p.duration, 15);
 });
+
+// A song that's quiet for 8s, then loud (the drop), at 120 BPM.
+function dropSong() {
+  const a = gridAnalysis(120, 60);
+  return { ...a, beatStrengths: a.beatTimes.map((t) => (t < 8 ? 0.3 : 1)), isGrid: false };
+}
+
+test('auto pace cuts faster where the song is loud', () => {
+  const p = makePlan({ clips, analysis: dropSong(), targetLength: 15, beatsPerCut: 'auto', seed: 3, musicStart: 0 });
+  const quiet = p.segments.filter((s) => s.timelineStart > 2 && s.timelineStart < 7);
+  const loud = p.segments.filter((s) => s.timelineStart >= 9);
+  const avg = (list) => list.reduce((n, s) => n + s.timelineDuration, 0) / list.length;
+  assert.ok(avg(quiet) >= 1.9, `quiet shots ${avg(quiet)}`); // ~4 beats
+  assert.ok(avg(loud) <= 0.6, `loud shots ${avg(loud)}`); // ~1 beat
+});
+
+test('auto pace on a flat beat grid is steady (2 beats)', () => {
+  const p = plan({ pace: 'auto' });
+  const later = p.segments.slice(2, -1);
+  assert.ok(later.every((s) => Math.abs(s.timelineDuration - 1) < 1e-6), JSON.stringify(later.map((s) => s.timelineDuration)));
+});
+
+test('the punchline lands on the beat drop', () => {
+  const p = makePlan({ clips, analysis: dropSong(), targetLength: 15, beatsPerCut: 2, seed: 1, musicStart: 0 });
+  assert.equal(p.revealTime, 8);
+  // flat energy keeps the old rule: first downbeat after 35%
+  assert.equal(plan({ length: 15 }).revealTime, 6);
+});

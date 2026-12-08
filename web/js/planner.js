@@ -3,6 +3,7 @@
 import { bestStart, downbeatTimes } from './beat.js';
 
 export const PACES = {
+  auto: { label: 'Auto', beatsPerCut: 'auto' }, // follows the song's energy
   chill: { label: 'Chill', beatsPerCut: 4 },
   steady: { label: 'Steady', beatsPerCut: 2 },
   hype: { label: 'Hype', beatsPerCut: 1 },
@@ -43,8 +44,14 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
   const length = Math.max(1, Math.min(targetLength, available));
   const inWindow = (t) => t >= start - 0.001 && t <= start + length + 0.001;
 
-  const beats = analysis.beatTimes.filter(inWindow).map((t) => Math.max(0, t - start));
-  if (!beats.length || beats[0] > 0.05) beats.unshift(0);
+  const strengths = [];
+  const beats = [];
+  analysis.beatTimes.forEach((t, i) => {
+    if (!inWindow(t)) return;
+    beats.push(Math.max(0, t - start));
+    strengths.push(analysis.beatStrengths?.[i] ?? 1);
+  });
+  if (!beats.length || beats[0] > 0.05) { beats.unshift(0); strengths.unshift(strengths[0] ?? 1); }
   const downs = downbeatTimes(analysis).filter(inWindow).map((t) => Math.max(0, t - start));
 
   // 2. End exactly on a beat so the video loops cleanly.
@@ -52,14 +59,15 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
   const duration = lastBeat >= length - 1.5 && lastBeat > 1 ? lastBeat : length;
 
   // 3. Cut points. The opening shot is held longer so the quote can land.
-  const openingHold = Math.max(beatsPerCut, Math.min(beatsPerCut * 2, 4));
+  const stepAt = beatsPerCut === 'auto' ? energySteps(strengths) : () => beatsPerCut;
+  const openingHold = beatsPerCut === 'auto' ? 4 : Math.max(beatsPerCut, Math.min(beatsPerCut * 2, 4));
   const cuts = [0];
   for (let i = openingHold; i < beats.length; ) {
     const t = beats[i];
     if (t >= duration - minimumShot) break;
     if (t - cuts[cuts.length - 1] >= minimumShot) {
       cuts.push(t);
-      i += beatsPerCut;
+      i += stepAt(i);
     } else {
       i += 1;
     }
@@ -109,9 +117,10 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
     segments.push({ clipId: clip.id, sourceStart, sourceDuration, timelineStart, timelineDuration });
   }
 
-  // 5. Two-part quotes reveal their punchline on the first downbeat after ~35% of the edit.
-  const threshold = Math.max(2, duration * 0.35);
-  const revealTime = downs.find((t) => t >= threshold && t < duration - 1) ?? null;
+  // 5. Two-part quotes reveal their punchline on the beat drop: the downbeat where the song
+  // gets loudest compared with the bar before it. Flat songs (or no song) fall back to the
+  // first downbeat after ~35% of the edit.
+  const revealTime = dropTime(beats, strengths, downs, duration);
 
   return {
     segments,
@@ -121,6 +130,45 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
     downbeatTimes: downs.filter((t) => t < duration),
     revealTime,
   };
+}
+
+/** Beats per cut for each beat: 1 in the loudest parts, 2 in the middle, 4 when it's quiet. */
+export function energySteps(strengths) {
+  const min = Math.min(...strengths), max = Math.max(...strengths);
+  if (!(max - min > 0.05)) return () => 2; // flat energy: steady
+  const level = (s) => (s - min) / (max - min); // 0 = quietest part, 1 = loudest
+  // Smooth over a bar so one loud hit doesn't flip the pace.
+  const bar = (i) => {
+    let sum = 0, n = 0;
+    for (let k = Math.max(0, i - 1); k < Math.min(strengths.length, i + 3); k++) { sum += strengths[k]; n++; }
+    return n ? sum / n : 0;
+  };
+  return (i) => {
+    const l = level(bar(i));
+    return l >= 0.66 ? 1 : l >= 0.33 ? 2 : 4;
+  };
+}
+
+export function dropTime(beats, strengths, downs, duration) {
+  const earliest = Math.max(2, duration * 0.25);
+  const latest = duration - 1.5;
+  const mean = (from, to) => {
+    let sum = 0, n = 0;
+    for (let i = Math.max(0, from); i < Math.min(strengths.length, to); i++) { sum += strengths[i]; n++; }
+    return n ? sum / n : 0;
+  };
+  const range = Math.max(...strengths) - Math.min(...strengths);
+  let best = null;
+  for (const d of downs) {
+    if (d < earliest || d > latest) continue;
+    const i = beats.findIndex((t) => Math.abs(t - d) < 1e-6);
+    if (i < 4) continue;
+    const jump = mean(i, i + 4) - mean(i - 4, i);
+    if (!best || jump > best.jump + 1e-9) best = { time: d, jump };
+  }
+  if (best && range > 0.05 && best.jump > range * 0.15) return best.time;
+  const threshold = Math.max(2, duration * 0.35);
+  return downs.find((t) => t >= threshold && t < duration - 1) ?? null;
 }
 
 /** Index of the segment playing at time t. */

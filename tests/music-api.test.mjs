@@ -64,3 +64,48 @@ test('preview passes the audio through', async () => {
     () => preview({ request: get('/api/music/preview?src=' + encodeURIComponent('https://audio-ssl.itunes.apple.com/a.m4a')) }));
   assert.equal(html.status, 502);
 });
+
+test('expired Deezer links are refreshed by track id', async () => {
+  const { expired } = await import('../functions/api/music/preview.js');
+  const old = 'https://cdnt-preview.dzcdn.net/api/1/1/a.mp3?hdnea=exp=1000~acl=x';
+  assert.equal(expired(new URL(old)), true);
+  assert.equal(expired(new URL(`https://cdnt-preview.dzcdn.net/a.mp3?hdnea=exp=${Math.floor(Date.now() / 1000) + 900}`)), false);
+  const calls = [];
+  const res = await withFetch(async (url) => {
+    calls.push(String(url));
+    if (String(url).startsWith('https://api.deezer.com/track/42')) return Response.json({ preview: 'https://cdnt-preview.dzcdn.net/fresh.mp3?hdnea=exp=9999999999' });
+    if (String(url).includes('fresh.mp3')) return new Response(new Uint8Array(2000), { headers: { 'content-type': 'audio/mpeg' } });
+    return new Response('expired', { status: 403 });
+  }, () => preview({ request: get('/api/music/preview?id=dz-42&src=' + encodeURIComponent(old)) }));
+  assert.equal(res.status, 200);
+  assert.equal(calls[0], 'https://api.deezer.com/track/42'); // expired: refreshed before fetching
+  assert.ok(calls.some((c) => c.includes('fresh.mp3')));
+});
+
+test('a Deezer link that fails is retried with a fresh one', async () => {
+  let n = 0;
+  const res = await withFetch(async (url) => {
+    if (String(url).startsWith('https://api.deezer.com/track/7')) return Response.json({ preview: 'https://cdnt-preview.dzcdn.net/new.mp3' });
+    if (String(url).includes('new.mp3')) return new Response(new Uint8Array(1500), { headers: { 'content-type': 'audio/mpeg' } });
+    n++;
+    return new Response('gone', { status: 403 });
+  }, () => preview({ request: get('/api/music/preview?id=dz-7&src=' + encodeURIComponent('https://cdnt-preview.dzcdn.net/old.mp3')) }));
+  assert.equal(res.status, 200);
+  assert.equal(n, 1);
+});
+
+test('preview answers byte ranges (Safari needs them to play)', async () => {
+  const bytes = Uint8Array.from({ length: 100 }, (_, i) => i);
+  const src = encodeURIComponent('https://audio-ssl.itunes.apple.com/a.m4a');
+  const ranged = await withFetch(async () => new Response(bytes, { headers: { 'content-type': 'audio/x-m4a' } }),
+    () => preview({ request: get(`/api/music/preview?src=${src}`, { range: 'bytes=10-19' }) }));
+  assert.equal(ranged.status, 206);
+  assert.equal(ranged.headers.get('content-range'), 'bytes 10-19/100');
+  assert.deepEqual([...new Uint8Array(await ranged.arrayBuffer())], [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+  const probe = await withFetch(async () => new Response(bytes, { headers: { 'content-type': 'audio/x-m4a' } }),
+    () => preview({ request: get(`/api/music/preview?src=${src}`, { range: 'bytes=0-1' }) }));
+  assert.equal(probe.headers.get('content-length'), '2');
+  const tail = await withFetch(async () => new Response(bytes, { headers: { 'content-type': 'audio/x-m4a' } }),
+    () => preview({ request: get(`/api/music/preview?src=${src}`, { range: 'bytes=-5' }) }));
+  assert.equal(tail.headers.get('content-range'), 'bytes 95-99/100');
+});

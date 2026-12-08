@@ -16,8 +16,11 @@ export async function searchSongs(query) {
 }
 
 /** Downloads a song preview (through our server, so its beat can be read). */
+/** Our proxied URL for a song's preview (refreshes expired Deezer links). */
+export const previewUrl = (song) => `api/music/preview?src=${encodeURIComponent(song.preview)}&id=${encodeURIComponent(song.id)}`;
+
 export async function fetchPreview(song) {
-  const response = await fetch(`api/music/preview?src=${encodeURIComponent(song.preview)}`);
+  const response = await fetch(previewUrl(song));
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || 'Couldn’t load that song. Try another one.');
@@ -46,7 +49,7 @@ export function togglePreview(song, onChange) {
     previewAudio.pause();
     return;
   }
-  previewAudio.src = song.preview; // playback needs no cross-origin access
+  previewAudio.src = previewUrl(song); // through our server: works even after the link expires
   previewAudio.play()
     .then(() => { previewId = song.id; onChange?.(song.id); })
     .catch(() => { previewId = null; onChange?.(null); });

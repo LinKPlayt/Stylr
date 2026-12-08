@@ -48,7 +48,9 @@ export function attach(el, source) {
  * Waits until the element has a frame (readyState >= 2), errors, or times out.
  * Resolves to the readyState reached, or -1 on a media error.
  */
-export function settle(el, timeout) {
+export let playBlocked = false;
+
+export function settle(el, timeout, { acceptMetadata = true } = {}) {
   return new Promise((resolve) => {
     let done = false;
     const events = ['loadedmetadata', 'loadeddata', 'canplay', 'durationchange', 'progress', 'seeked'];
@@ -62,14 +64,26 @@ export function settle(el, timeout) {
       el.removeEventListener('error', fail);
       resolve(value);
     };
-    const check = () => { if (el.readyState >= 2 && el.videoWidth) finish(el.readyState); };
+    const check = () => {
+      if (el.readyState >= 2 && el.videoWidth) finish(el.readyState);
+      else if (acceptMetadata && playBlocked && el.readyState >= 1) finish(el.readyState);
+    };
     const fail = () => finish(-1);
     const timer = setTimeout(() => finish(el.error ? -1 : el.readyState), timeout);
     const poll = setInterval(check, 200);
     // iOS may not decode anything for a paused video; a muted inline play() nudges it.
     const nudge = setTimeout(() => {
       const p = el.play();
-      if (p) p.then(() => el.pause()).catch(() => {});
+      if (p) {
+        p.then(() => { playBlocked = false; el.pause(); }).catch((error) => {
+          // Autoplay refused (e.g. Low Power Mode): iOS won't decode a frame until a tap,
+          // so waiting longer or trying other ways won't help. Settle for the metadata.
+          if (error?.name === 'NotAllowedError') {
+            playBlocked = true;
+            if (acceptMetadata && el.readyState >= 1) finish(el.readyState);
+          }
+        });
+      }
     }, 700);
     events.forEach((e) => el.addEventListener(e, check));
     el.addEventListener('error', fail);
@@ -98,11 +112,16 @@ export function dropWorkerMedia(id) {
   navigator.serviceWorker?.controller?.postMessage({ type: 'media-drop', id });
 }
 
+// The way that worked last is tried first for the next clip, so a phone that needs the
+// service worker doesn't wait on the blob URL for every clip.
+let preferred = null;
+
 /** Which ways to try, in order. `?media=worker` (or srcObject/blob) forces one, for testing. */
 function strategies() {
   const forced = new URLSearchParams(location.search).get('media');
   const all = ['blob', 'worker', 'srcObject'];
-  return all.includes(forced) ? [forced] : all;
+  if (all.includes(forced)) return [forced];
+  return preferred ? [preferred, ...all.filter((k) => k !== preferred)] : all;
 }
 
 /**
@@ -133,8 +152,9 @@ export async function loadVideo(pool, file, id, { stepTimeout = 4500 } = {}) {
       continue;
     }
     const state = await settle(el, stepTimeout);
-    if (state >= 2) { best = { source, state }; break; }
+    if (state >= 2) { best = { source, state }; preferred = kind; break; }
     if (state >= 1 && Number.isFinite(el.duration) && (!best || best.state < 1)) best = { source, state };
+    if (best && playBlocked) break; // no frames until a tap, whichever way we load it
   }
 
   const probe = await probing;

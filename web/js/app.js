@@ -13,6 +13,8 @@ import {
 } from './text.js';
 
 const MAX_CLIPS = 12;
+// The preview renders at 720 wide (smooth on older iPhones); exports use the chosen quality.
+const PREVIEW_WIDTH = 720;
 const SETTING_OPTIONS = {
   fx: FX_OPTIONS,
   order: { shuffle: 'Mix it up', ordered: 'As added' },
@@ -26,7 +28,7 @@ const formatTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).pa
 
 const state = {
   length: 15,
-  pace: 'steady',
+  pace: 'auto', // cuts follow the song's energy
   clips: [],
   sound: null, // { name, artist, artwork, kind, buffer, analysis, baseAnalysis, file }
   songResults: [],
@@ -141,10 +143,16 @@ function saveMetaSoon() {
   }, 400);
 }
 
+let mediaWarned = false;
 function saveMedia(id, blob) {
   if (!draftsEnabled || !blob) return;
   drafts.requestPersistence();
-  drafts.putMedia(id, blob).catch(draftWarn);
+  drafts.putMedia(id, blob).catch((error) => {
+    // Out of space turns autosave off; anything else only skips this one item.
+    if (error?.name === 'QuotaExceededError') { draftWarn(error); return; }
+    console.warn('autosave skipped', id, error);
+    if (!mediaWarned) { mediaWarned = true; toast('One item couldn’t be autosaved. Your edit still works.'); }
+  });
 }
 
 async function refreshResume() {
@@ -209,7 +217,9 @@ async function refreshThumbs() {
   if (thumbsBusy) return;
   thumbsBusy = true;
   let changed = false;
+  const onClips = () => document.querySelector('[data-screen="clips"]').classList.contains('active');
   for (const clip of state.clips) {
+    if (!onClips()) break; // never seek a clip the editor might be playing
     if (clip.thumb || clip.els[0].readyState < 2) continue;
     clip.thumb = await grabThumbnail(clip.els[0], Math.min(0.5, clip.duration / 3));
     changed ||= Boolean(clip.thumb);
@@ -218,8 +228,15 @@ async function refreshThumbs() {
   if (changed) renderClips();
 }
 
-async function addClips(files) {
+let importQueue = Promise.resolve();
+/** Imports run one batch at a time, even if more clips are picked meanwhile. */
+function addClips(files) {
   const list = [...files];
+  importQueue = importQueue.then(() => importClips(list)).catch((error) => console.warn(error));
+  return importQueue;
+}
+
+async function importClips(list) {
   const failed = [];
   for (let i = 0; i < list.length; i++) {
     if (state.clips.length >= MAX_CLIPS) {
@@ -371,10 +388,22 @@ async function runSongSearch(query) {
   }
 }
 
+const RECENT_KEY = 'stylr.recentSongs';
+const loadRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) ?? []; } catch { return []; } };
+function rememberSong(song) {
+  const recent = [song, ...loadRecent().filter((s) => s.id !== song.id)].slice(0, 8);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(recent)); } catch {}
+}
+
 function renderSongResults() {
   const box = $('song-results');
   box.innerHTML = '';
-  for (const song of state.songResults) {
+  let songs = state.songResults;
+  if (!songs.length && !$('song-query').value.trim()) {
+    songs = loadRecent();
+    if (songs.length) box.insertAdjacentHTML('beforeend', '<small class="muted">Recently used</small>');
+  }
+  for (const song of songs) {
     const row = document.createElement('div');
     const chosen = state.sound?.kind === 'search' && state.sound.id === song.id;
     row.className = 'song' + (chosen ? ' selected' : '');
@@ -405,6 +434,7 @@ async function useSearchedSong(song) {
   }
   analyzing = false;
   await importSound(blob, { kind: 'search', id: song.id, name: song.title, artist: song.artist, artwork: song.artwork });
+  if (state.sound?.id === song.id) rememberSong(song);
   renderSongResults();
 }
 
@@ -450,7 +480,7 @@ function renderSound(message = 'Reading the sound…') {
   $('opt-video').classList.toggle('selected', kind === 'video');
   $('opt-none').classList.toggle('selected', !state.sound && !analyzing);
   $('sound-next').disabled = analyzing;
-  if (state.songResults.length) renderSongResults();
+  renderSongResults();
 
   if (analyzing) {
     status.innerHTML = `<div><span class="spinner"></span><b>${message}</b></div>`;
@@ -643,7 +673,15 @@ async function rebuild({ autoplay = false } = {}) {
   if (state.clips.length === 1 && state.clips[0].els.length === 1) {
     state.clips[0].els.push(cloneVideo(pool, state.clips[0].source));
   }
-  if (state.sound && state.musicStart != null && state.musicStart > state.sound.analysis.duration - 1) state.musicStart = null;
+  if (state.sound && state.musicStart != null) {
+    // A longer edit may no longer fit after the chosen start: move back to the last downbeat that fits.
+    const max = state.sound.analysis.duration - state.length;
+    if (max <= 0) state.musicStart = null;
+    else if (state.musicStart > max + 0.01) {
+      const fits = downbeatTimes(state.sound.analysis).filter((t) => t <= max + 0.01);
+      state.musicStart = fits.length ? fits[fits.length - 1] : null;
+    }
+  }
   try {
     state.plan = makePlan({
       clips: state.clips.map((c) => ({ id: c.id, duration: c.duration })),
@@ -659,7 +697,7 @@ async function rebuild({ autoplay = false } = {}) {
     return;
   }
   state.overlay = buildOverlay(state.quote, state.style, overlayTiming());
-  engine.setResolution(Number(state.quality));
+  engine.setResolution(PREVIEW_WIDTH);
   engine.configure({
     plan: state.plan,
     clips: state.clips,
@@ -747,7 +785,12 @@ engine.onTime = (t) => { if (state.plan) $('timeline-fill').style.width = `${Mat
 
 let wakeLock = null;
 
+let exporting = false;
+let exportCancelled = false;
 async function exportVideo() {
+  if (exporting) return;
+  exporting = true;
+  exportCancelled = false;
   engine.stop();
   $('export-sheet').hidden = false;
   $('export-progress').hidden = false;
@@ -760,9 +803,11 @@ async function exportVideo() {
   await unlockAudio();
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
   try {
+    engine.setResolution(Number(state.quality));
     $('export-title').textContent = 'Getting your clips ready…';
     const notReady = await engine.prepare();
     if (notReady) console.warn(`${notReady} clip(s) not ready before export`);
+    if (exportCancelled) throw new Error('Export cancelled.');
     $('export-title').textContent = 'Rendering your edit…';
     await engine.showStill(0);
     const blob = await engine.record({
@@ -788,7 +833,15 @@ async function exportVideo() {
   } finally {
     try { await wakeLock?.release(); } catch {}
     wakeLock = null;
+    exporting = false;
+    engine.setResolution(PREVIEW_WIDTH);
   }
+}
+
+function closeExportSheet() {
+  if (exporting) { exportCancelled = true; engine.cancelRecording(); } // stop it, don't leave it running
+  $('export-sheet').hidden = true;
+  engine.showStill(0);
 }
 
 async function loadCaptions() {
@@ -796,13 +849,14 @@ async function loadCaptions() {
   list.innerHTML = '<p class="muted"><span class="spinner"></span>Writing captions…</p>';
   state.captions = await generateCaption(state.quote);
   const tags = state.captions.hashtags.join(' ');
+  const credit = state.sound?.kind === 'search' ? `🎵 ${state.sound.name}${state.sound.artist ? ` – ${state.sound.artist}` : ''}` : '';
   list.innerHTML = '';
   for (const caption of state.captions.captions) {
     const b = document.createElement('button');
     b.className = 'caption';
-    b.innerHTML = `${escapeHtml(caption)}<small>${escapeHtml(tags)}</small>`;
+    b.innerHTML = `${escapeHtml(caption)}<small>${escapeHtml([credit, tags].filter(Boolean).join('\n'))}</small>`;
     b.addEventListener('click', async () => {
-      const text = `${caption}\n\n${tags}`;
+      const text = [caption, credit, tags].filter(Boolean).join('\n\n');
       try {
         await navigator.clipboard.writeText(text);
         list.querySelectorAll('.caption').forEach((c) => c.classList.remove('copied'));
@@ -845,6 +899,7 @@ function resetEdit() {
     clips: [], sound: null, quote: null, plan: null, overlay: null, musicStart: null, visitedEditor: false,
     seed: newSeed(), aiQuotes: [], exportFile: null, captions: null,
   });
+  selectedClip = null;
 }
 
 document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => show(b.dataset.go)));
@@ -889,7 +944,7 @@ document.querySelectorAll('select[data-setting]').forEach((select) => {
     saveMetaSoon();
     if (key === 'fx') engine.setOptions({ fx: state.fx });
     else if (key === 'order') rebuild();
-    else if (key === 'quality') { engine.setResolution(Number(state.quality)); if (!engine.playing) engine.showStill(engine.stillTime ?? 0); }
+    // quality only changes the export; the preview always renders at PREVIEW_WIDTH
   });
 });
 
@@ -926,10 +981,26 @@ $('sound-video-input').addEventListener('change', (e) => {
   if (file) importSound(file, { kind: 'video', name: 'Sound from video' });
   e.target.value = '';
 });
+let searchTimer;
+let lastQuery = '';
+function searchSoon(query, delay) {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    if (query.trim() === lastQuery) return;
+    lastQuery = query.trim();
+    runSongSearch(query);
+  }, delay);
+}
 $('song-search').addEventListener('submit', (e) => {
   e.preventDefault();
   document.activeElement?.blur();
-  runSongSearch($('song-query').value);
+  lastQuery = '';
+  searchSoon($('song-query').value, 0);
+});
+$('song-query').addEventListener('input', (e) => {
+  const q = e.target.value;
+  if (q.trim().length >= 3) searchSoon(q, 500); // search as you type
+  else if (!q.trim()) { lastQuery = ''; state.songResults = []; renderSongResults(); }
 });
 $('opt-none').addEventListener('click', () => { clearSound(); renderSound(); });
 $('sound-next').addEventListener('click', () => { stopPreview(); show(state.visitedEditor ? 'editor' : 'quote'); });
@@ -975,7 +1046,9 @@ $('own-use').addEventListener('click', () => {
 $('ai-go').addEventListener('click', runAI);
 $('surprise').addEventListener('click', async () => {
   const library = await loadLibrary();
-  const choices = library.filter((q) => !state.category || state.category === 'saved' || q.category === state.category);
+  const choices = state.category === 'saved' && state.saved.length
+    ? state.saved
+    : library.filter((q) => !state.category || state.category === 'saved' || q.category === state.category);
   selectQuote(choices[Math.floor(Math.random() * choices.length)]);
 });
 $('quote-next').addEventListener('click', () => show('editor'));
@@ -986,14 +1059,26 @@ $('export').addEventListener('click', exportVideo);
 
 $('share').addEventListener('click', shareExport);
 $('caption-more').addEventListener('click', loadCaptions);
+let remixing = false;
 $('remix-export').addEventListener('click', async () => {
   // Same clips, sound and text, new cuts: a quick second post.
-  state.seed = newSeed();
-  await rebuild();
+  if (exporting || remixing) return;
+  remixing = true;
+  // Swap the finished state for progress straight away so a stale "done" never shows.
+  $('export-done').hidden = true;
+  $('export-progress').hidden = false;
+  $('export-title').textContent = 'Shuffling the cuts…';
+  $('export-bar').style.width = '0%';
+  $('export-pct').textContent = '0%';
+  try {
+    state.seed = newSeed();
+    await rebuild();
+  } finally { remixing = false; }
   exportVideo();
 });
-$('keep-editing').addEventListener('click', () => { $('export-sheet').hidden = true; engine.showStill(0); });
-$('export-close').addEventListener('click', () => { $('export-sheet').hidden = true; engine.showStill(0); });
+$('keep-editing').addEventListener('click', closeExportSheet);
+$('export-close').addEventListener('click', closeExportSheet);
+$('export-cancel').addEventListener('click', closeExportSheet);
 $('new-edit').addEventListener('click', () => { $('export-sheet').hidden = true; show('home'); });
 
 // Install hint for Safari users who haven't added stylr to their home screen yet.

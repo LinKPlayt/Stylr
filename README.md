@@ -11,18 +11,19 @@ no accounts, no cost. Your videos never leave your phone: all editing happens on
 
 **Clips → Sound → Quote → Preview → Export**
 
-- 🔎 **Any song:** search millions of songs by name or artist (free 30-second previews, looped on the beat to fill 45s edits), import any audio file, or take the sound from any video (saved TikToks/Reels, screen recordings)
+- 🔎 **Any song:** search millions of songs by name or artist as you type, with your recently used songs one tap away (free 30-second previews, looped on the beat to fill 45s edits), import any audio file, or take the sound from any video (saved TikToks/Reels, screen recordings)
 - 🎵 Finds the beat of your song and cuts your clips right on it (it also picks the most energetic part, or drag along the song's energy wave to choose your own start, snapped to a downbeat)
-- ✂️ Chill / Steady / Hype cut speed, 15 / 30 / 45 second edits that loop cleanly, shuffled or in the order you added them
+- ✂️ **Auto** cut speed (faster cuts when the song gets loud, slower in quiet parts) or Chill / Steady / Hype, 15 / 30 / 45 second edits that loop cleanly, shuffled or in the order you added them
 - 💥 Beat effects: zoom punch on every cut, flash or shake on the drop
 - 💬 42 built-in quotes, viral templates (POV:, me when…, nobody: / me:…), write your own, ★ save favourites, or get free **AI ideas** (Cloudflare Workers AI)
-- 🥁 Two-part quotes: the punchline pops up on the beat drop; or reveal the text word by word or line by line on the beat
+- 🥁 Two-part quotes: the punchline pops up on the song's real drop (the biggest jump in energy); or reveal the text word by word or line by line on the beat
 - 🔤 TikTok-style text: outline / shadow / boxed, 4 fonts, colours, size, and drag it anywhere (safe-zone guides keep it clear of TikTok's buttons)
 - 🔇 "No sound" mode: cut to a tempo (tap along), then add a trending sound inside TikTok
 - 📲 Exports a 1080×1920 (or 720p) video → **Save Video** to Photos or share straight to TikTok/Instagram
-- #️⃣ Ready-to-paste caption + hashtags after export (AI-written, with an offline fallback); tap to copy
+- #️⃣ Ready-to-paste caption + hashtags after export (AI-written, with an offline fallback, and a 🎵 song credit when you used a searched song); tap to copy
 - 💾 Your edit autosaves on the phone: close the app and pick up where you left off
 - 🔀 One tap for another version: same clips and text, new cuts, exported again
+- ✋ Cancel an export at any time and keep editing
 
 ---
 

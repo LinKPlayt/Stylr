@@ -114,7 +114,7 @@ export class Engine {
   async prepare(timeout = 8000) {
     const els = [...new Set(this.segmentVideos ?? [])];
     const waiting = els.filter((el) => el.readyState < 2);
-    await Promise.all(waiting.map((el) => settle(el, timeout)));
+    await Promise.all(waiting.map((el) => settle(el, timeout, { acceptMetadata: false })));
     return els.filter((el) => el.readyState < 2).length;
   }
 
@@ -241,6 +241,7 @@ export class Engine {
     if (!this.recorder) return;
     this.cancelled = true;
     this._finishRecording();
+    this.stop();
   }
 
   // ---- internals ----
