@@ -31,11 +31,13 @@ function shuffled(list, random) {
 }
 
 /**
- * @param {{clips: {id: string, duration: number, photo?: boolean}[], analysis: object, targetLength: number,
+ * @param {{clips: {id: string, duration: number, photo?: boolean, start?: number, end?: number}[], analysis: object, targetLength: number,
  *          beatsPerCut: number, seed: number, musicStart?: number, ordered?: boolean}} input
  */
 export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, musicStart, ordered = false, minimumShot = 0.35, maxStretch = 2 }) {
-  const usable = clips.filter((c) => c.duration > 0.1);
+  // A trimmed clip only offers the part you kept (start..end).
+  const span = (c) => Math.max(0, Math.min(c.duration, c.end ?? c.duration) - Math.max(0, c.start ?? 0));
+  const usable = clips.filter((c) => span(c) > 0.1);
   if (!usable.length) throw new Error('Add at least one video first.');
 
   // 1. Which part of the song.
@@ -89,7 +91,7 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
     }
     let pick = -1;
     for (let i = queue.length - 1; i >= 0 && pick < 0; i--) {
-      if (queue[i].id !== lastId && queue[i].duration * maxStretch >= shotLength) pick = i;
+      if (queue[i].id !== lastId && span(queue[i]) * maxStretch >= shotLength) pick = i;
     }
     for (let i = queue.length - 1; i >= 0 && pick < 0; i--) if (queue[i].id !== lastId) pick = i;
     if (pick < 0) pick = queue.length - 1;
@@ -102,12 +104,15 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
     const timelineDuration = bounds[i + 1] - timelineStart;
     const clip = nextClip(timelineDuration);
     lastId = clip.id;
-    // Skip the first and last moments of a video (pressing record, reaching for the phone)
-    // when there's enough footage without them.
-    const trim = !clip.photo && clip.duration > 2.5;
-    let lo = trim ? Math.min(0.8, clip.duration * 0.1) : 0;
-    let hi = Math.max(0.1, clip.duration - 0.05 - (trim ? Math.min(0.6, clip.duration * 0.08) : 0));
-    if (hi - lo < timelineDuration) { lo = 0; hi = Math.max(0.1, clip.duration - 0.05); }
+    // A clip you trimmed uses exactly the part you kept. Otherwise skip the first and last
+    // moments of a video (pressing record, reaching for the phone) when there's enough without.
+    const manual = clip.start != null || clip.end != null;
+    const keepFrom = Math.max(0, clip.start ?? 0);
+    const keepTo = Math.min(clip.duration, clip.end ?? clip.duration);
+    const auto = !manual && !clip.photo && clip.duration > 2.5;
+    let lo = auto ? Math.min(0.8, clip.duration * 0.1) : keepFrom;
+    let hi = Math.max(lo + 0.1, keepTo - 0.05 - (auto ? Math.min(0.6, clip.duration * 0.08) : 0));
+    if (hi - lo < timelineDuration) { lo = keepFrom; hi = Math.max(lo + 0.1, keepTo - (manual ? 0 : 0.05)); }
     const room = hi - lo;
     let sourceStart, sourceDuration;
     if (room >= timelineDuration) {
@@ -117,7 +122,7 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
       sourceDuration = timelineDuration;
       cursors.set(clip.id, s + timelineDuration);
     } else {
-      sourceStart = 0; // clip shorter than the shot: play it in slow motion
+      sourceStart = lo; // clip shorter than the shot: play it in slow motion
       sourceDuration = room;
     }
     segments.push({ clipId: clip.id, sourceStart, sourceDuration, timelineStart, timelineDuration });

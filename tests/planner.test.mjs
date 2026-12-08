@@ -133,3 +133,19 @@ test('shots skip the first and last moments of long videos, but not photos', () 
   const short = makePlan({ clips: [{ id: 's', duration: 2 }, { id: 't', duration: 2 }], analysis: gridAnalysis(120, 20), targetLength: 15, beatsPerCut: 4, seed: 3 });
   assert.ok(short.segments.every((s) => s.sourceStart + s.sourceDuration <= 2), 'short clips use all their footage');
 });
+
+test('a trimmed clip only uses the part you kept', () => {
+  const clips = [{ id: 't', duration: 12, start: 4, end: 7 }, { id: 'u', duration: 10 }];
+  for (let seed = 1; seed <= 25; seed++) {
+    const plan = makePlan({ clips, analysis: gridAnalysis(120, 40), targetLength: 30, beatsPerCut: 2, seed });
+    for (const s of plan.segments.filter((x) => x.clipId === 't')) {
+      assert.ok(s.sourceStart >= 4 - 1e-9, `starts inside the trim (${s.sourceStart})`);
+      assert.ok(s.sourceStart + s.sourceDuration <= 7 + 1e-9, `ends inside the trim (${s.sourceStart + s.sourceDuration})`);
+    }
+  }
+  // a very short trim plays in slow motion from its start
+  const slow = makePlan({ clips: [{ id: 's', duration: 9, start: 5, end: 5.4 }, { id: 'u', duration: 9 }], analysis: gridAnalysis(60, 20), targetLength: 15, beatsPerCut: 4, seed: 2 });
+  for (const s of slow.segments.filter((x) => x.clipId === 's')) {
+    assert.ok(s.sourceStart >= 5 - 1e-9 && s.sourceStart + s.sourceDuration <= 5.4 + 1e-9);
+  }
+});

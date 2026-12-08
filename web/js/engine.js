@@ -214,11 +214,14 @@ export class Engine {
     const ctx = audioContext();
     if (this.recording) return ctx.currentTime - this.audioOrigin; // the file gets samples as processed
     // Speakers (and above all Bluetooth headphones) play audio a little after it's processed.
+    const processed = ctx.currentTime;
     const stamp = ctx.getOutputTimestamp?.();
     if (stamp && stamp.contextTime > 0 && stamp.performanceTime > 0) {
-      return stamp.contextTime + (performance.now() - stamp.performanceTime) / 1000 - this.audioOrigin;
+      const heard = stamp.contextTime + (performance.now() - stamp.performanceTime) / 1000;
+      // Trust it only if it's plausible: a little behind what's been processed, never ahead.
+      if (heard <= processed + 0.03 && heard >= processed - 0.6) return heard - this.audioOrigin;
     }
-    return ctx.currentTime - Math.min(0.5, (ctx.outputLatency || 0) + (ctx.baseLatency || 0)) - this.audioOrigin;
+    return processed - Math.min(0.5, (ctx.outputLatency || 0) + (ctx.baseLatency || 0)) - this.audioOrigin;
   }
 
   /** Frames are drawn for the moment they'll be seen: next screen refresh, or next captured frame. */
@@ -296,6 +299,10 @@ export class Engine {
     source.connect(dest);
     const origin = ctx.currentTime + 0.12;
     source.start(origin);
+    // Frames stop while the app is in the background, which would spoil the measurement.
+    let interrupted = document.hidden;
+    const onHide = () => { if (document.hidden) interrupted = true; };
+    document.addEventListener('visibilitychange', onHide);
     const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
     const chunks = [];
     recorder.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
@@ -313,8 +320,10 @@ export class Engine {
       requestAnimationFrame(frame);
     });
     await stopped;
+    document.removeEventListener('visibilitychange', onHide);
     stream.getTracks().forEach((track) => track.stop());
     source.disconnect();
+    if (interrupted) return null;
     const blob = new Blob(chunks, { type: (recorder.mimeType || mimeType || 'video/mp4').split(';')[0] });
     try {
       // Sound: where the clicks start in the file.

@@ -1,7 +1,7 @@
 // Offline support (network-first, so updates show up right away) and a /media/ route that
 // serves imported videos with proper byte-range responses. iOS Safari sometimes stalls on
 // blob: URLs for video; a normal same-origin URL with range support plays reliably.
-const CACHE = 'stylr-v7';
+const CACHE = 'stylr-v8';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'quotes.json',
   'js/app.js', 'js/audio.js', 'js/beat.js', 'js/drafts.js', 'js/engine.js', 'js/fx.js', 'js/looks.js', 'js/music.js',

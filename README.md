@@ -30,7 +30,7 @@ no accounts, no cost. Your videos never leave your phone: all editing happens on
 - 🥁 Beat feels off? Fix it in one tap: ½ speed, 2× speed, shift half a beat, or move the “1” of the bar
 - 🔀 One tap for another version: same clips and text, new cuts, exported again
 - ↩︎ Remix the cuts as often as you like, and undo back to a version you liked
-- 🎬 Shots skip the first and last moments of each video (pressing record, reaching for the phone)
+- 🎬 Shots skip the first and last moments of each video (pressing record, reaching for the phone), or ✂️ trim any clip yourself to just the part you want
 - ✋ Cancel an export at any time and keep editing; if an export fails, retry it (or retry at 720p, lighter for older iPhones)
 - 🛟 Starting a new edit asks first, so your last edit is never wiped by accident
 
@@ -87,7 +87,8 @@ stylr shows quotes from its built-in library instead.
 
 1. **New edit** → pick 15, 30 or 45 seconds.
 2. **Add your clips:** pick videos from Photos (3–10 works best, up to 12). Tap a clip to
-   move it earlier or later.
+   move it earlier or later, or tap ✂️ to trim it: drag the start and end handles, tap ▶
+   to watch just that part, then **Done**. stylr only cuts from the part you kept.
 3. **Pick a sound:** search for any song and tap **Use**, import a song file, take the sound
    from any video, or *No sound* (tap the tempo, add the sound when you post).
 4. **Pick a quote:** from the library, start from a template, write your own, or tap
@@ -99,14 +100,18 @@ stylr shows quotes from its built-in library instead.
 
 ## Good to know
 
-- **Music:** any song works. Search uses each song's free 30-second preview (from Deezer,
-  with Apple's iTunes previews as a backup). Songs bought or saved as files can be imported in full; songs inside the
+- **Music:** any song works. Search shows full-length songs that artists share freely on
+  Audius, plus each mainstream song's free 30-second preview (from Deezer, with Apple's
+  iTunes previews as a backup), looped on the beat to fill longer edits. Songs bought or saved as files can be imported in full; songs inside the
   Apple Music/Spotify apps are locked by those apps, so search for them instead. Platforms
   may mute or limit posts with copyrighted music; adding the same song as the sound inside
   TikTok/Instagram avoids that.
 - **Videos won't import?** stylr tries three ways to load each clip (some iOS versions are
   picky about this), so most iPhone videos work. If one still fails, save it to Photos first
   or re-record it with the Camera app.
+- **Cuts feel early or late in the saved video?** The first export measures your phone's
+  recording delay. If you changed phones or iOS, tap **More → Re-tune beat sync** and the
+  next export measures it again.
 - Works best in **Safari on iOS 16 or newer**.
 - Very long or 4K/HDR clips work, but short 1080p clips import faster.
 

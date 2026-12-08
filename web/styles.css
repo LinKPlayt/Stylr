@@ -231,3 +231,11 @@ button:disabled { opacity: 0.35; cursor: default; }
 .update-banner span { flex: 1; }
 .version-row { text-align: center; font-size: 13px; color: var(--muted); margin: 4px 0 0; }
 .version-row .link { font-size: 13px; padding: 0; }
+.trim h3 { margin: 0 0 10px; }
+.trim-stage { display: flex; justify-content: center; background: #000; border-radius: 14px; overflow: hidden; margin-bottom: 10px; }
+.trim-stage video { display: block; width: 100%; max-height: 38dvh; object-fit: contain; }
+.trim-row { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; font-size: 14px; color: var(--muted); }
+.trim-row b { color: #fff; font-variant-numeric: tabular-nums; }
+.trim-row input { width: 100%; accent-color: var(--pink); }
+.trim .row { margin: 8px 0; }
+.clip .move .trim-btn { font-size: 18px; }

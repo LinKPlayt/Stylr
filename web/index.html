@@ -58,7 +58,7 @@
           </label>
         </div>
         <p class="muted center" id="clip-status"></p>
-        <p class="muted center small-print" id="clip-hint" hidden>Tap a clip to move it. Choose “As added” in the editor to keep this order.</p>
+        <p class="muted center small-print" id="clip-hint" hidden>Tap a clip to move it or ✂️ trim it. Choose “As added” in the editor to keep this order.</p>
       </div>
       <footer class="bottombar"><button class="primary" id="clips-next" disabled>Next: pick a sound</button></footer>
     </section>
@@ -203,11 +203,12 @@
               <label><span>Export quality</span><select data-setting="quality"></select></label>
               <label class="toggle"><span>Safe zones</span><input type="checkbox" id="guides"><b>Show</b></label>
             </div>
-            <div class="selects">
+            <div class="selects" id="export-audio-row">
               <label><span>Song in the video</span><select data-setting="exportAudio"></select></label>
             </div>
             <button class="secondary slim" data-go="quote">✏️ Change the text</button>
             <button class="secondary slim" data-go="clips">🎞️ Change clips</button>
+            <button class="link small-print" id="retune-sync">Cuts slightly off the beat in saved videos? Re-tune beat sync</button>
           </div>
 
           <div class="row">
@@ -252,6 +253,22 @@
           <button class="secondary" id="export-retry">Try again</button>
           <button class="secondary" id="export-close">Back to editor</button>
         </div>
+      </div>
+    </div>
+
+    <!-- TRIM SHEET -->
+    <div class="sheet-backdrop" id="trim-sheet" hidden>
+      <div class="sheet trim">
+        <h3>Pick the part to use</h3>
+        <div class="trim-stage" id="trim-stage"></div>
+        <label class="trim-row"><span>Start <b id="trim-start-label">0:00.0</b></span><input type="range" id="trim-start" min="0" step="0.05"></label>
+        <label class="trim-row"><span>End <b id="trim-end-label">0:00.0</b></span><input type="range" id="trim-end" min="0" step="0.05"></label>
+        <p class="muted small-print" id="trim-info"></p>
+        <div class="row">
+          <button class="secondary" id="trim-play">▶ Play this part</button>
+          <button class="secondary" id="trim-reset">Use all of it</button>
+        </div>
+        <button class="primary" id="trim-done">Done</button>
       </div>
     </div>
 

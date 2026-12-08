@@ -161,7 +161,7 @@ function saveMetaNow() {
   if (!draftsEnabled || !state.clips.length) return Promise.resolve();
   return drafts.saveMeta({
     savedAt: Date.now(),
-    clips: state.clips.map((c) => ({ id: c.id, name: c.name })),
+    clips: state.clips.map((c) => ({ id: c.id, name: c.name, start: c.start, end: c.end })),
     sound: state.sound ? {
       name: state.sound.name, artist: state.sound.artist, artwork: state.sound.artwork, kind: state.sound.kind,
       id: state.sound.id, full: Boolean(state.sound.full), baseAnalysis: state.sound.baseAnalysis, beatFixes: state.sound.beatFixes ?? [],
@@ -206,10 +206,14 @@ async function resumeDraft({ screen = 'editor' } = {}) {
   try {
     const meta = await drafts.loadMeta();
     resetEdit();
-    for (const { id, name } of meta.clips) {
+    for (const { id, name, start, end } of meta.clips) {
       const blob = await drafts.getMedia(id);
       if (!blob) continue;
-      try { state.clips.push(await loadClip(blob, { id, name })); } catch {}
+      try {
+        const clip = await loadClip(blob, { id, name });
+        if (!clip.photo && Number.isFinite(start) && Number.isFinite(end) && end - start >= MIN_TRIM) Object.assign(clip, { start, end });
+        state.clips.push(clip);
+      } catch {}
     }
     if (meta.sound) {
       const blob = await drafts.getMedia('sound');
@@ -326,7 +330,12 @@ function removeClip(id) {
   if (!clip) return;
   disposeClip(clip);
   state.clips = state.clips.filter((c) => c.id !== id);
-  if (draftsEnabled) drafts.deleteMedia(id).catch(() => {});
+  if (draftsEnabled) {
+    drafts.deleteMedia(id).catch(() => {});
+    // No clips left: nothing to continue (saveMetaNow skips empty edits so the home screen
+    // can't overwrite a draft).
+    if (!state.clips.length) drafts.saveMeta({ savedAt: Date.now(), clips: [] }).catch(() => {});
+  }
   renderClips();
   saveMetaSoon();
 }
@@ -352,13 +361,14 @@ function renderClips() {
     if (clip.thumb) tile.style.backgroundImage = `url(${clip.thumb})`;
     tile.innerHTML = `<span class="num">${index + 1}</span>`
       + (clip.thumb ? '' : '<span class="film">🎬</span>')
-      + `<span class="dur">${clip.photo ? '📷' : `${clip.duration.toFixed(1)}s`}</span>`
+      + `<span class="dur">${clip.photo ? '📷' : clip.start != null ? `✂️ ${(clip.end - clip.start).toFixed(1)}s` : `${clip.duration.toFixed(1)}s`}</span>`
       + '<button class="remove" aria-label="Remove">✕</button>'
       + (selectedClip === clip.id
-        ? `<div class="move"><button data-move="-1" aria-label="Move earlier" ${index === 0 ? 'disabled' : ''}>‹</button><button data-move="1" aria-label="Move later" ${index === state.clips.length - 1 ? 'disabled' : ''}>›</button></div>`
+        ? `<div class="move"><button data-move="-1" aria-label="Move earlier" ${index === 0 ? 'disabled' : ''}>‹</button>${clip.photo || clip.duration < 1 ? '' : '<button class="trim-btn" data-trim aria-label="Trim">✂️</button>'}<button data-move="1" aria-label="Move later" ${index === state.clips.length - 1 ? 'disabled' : ''}>›</button></div>`
         : '');
     tile.addEventListener('click', (e) => {
       if (e.target.closest('.remove')) { removeClip(clip.id); return; }
+      if (e.target.closest('[data-trim]')) { openTrim(clip); return; }
       const move = e.target.closest('[data-move]');
       if (move) { moveClip(clip.id, Number(move.dataset.move)); return; }
       selectedClip = selectedClip === clip.id ? null : clip.id;
@@ -367,9 +377,103 @@ function renderClips() {
     grid.appendChild(tile);
   });
   $('clips-next').disabled = state.clips.length === 0 || $('clip-status').textContent !== '';
+  $('clips-next').textContent = state.visitedEditor ? 'Back to the editor' : 'Next: pick a sound';
   $('clip-hint').hidden = state.clips.length < 2;
   if (state.clips.some((c) => !c.thumb)) refreshThumbs();
 }
+
+// ---------- trim ----------
+// Choose the part of a video the edit may use. A separate <video> shows the exact frame at each
+// handle; the clip's own elements stay untouched in the pool.
+
+const MIN_TRIM = 0.5;
+let trim = null; // { clip, el, start, end }
+const trimTime = (s) => `${formatTime(s)}.${Math.floor((s % 1) * 10)}`;
+
+function openTrim(clip) {
+  if (clip.photo || trim) return;
+  const el = cloneVideo($('trim-stage'), clip.source);
+  el.preload = 'auto';
+  trim = { clip, el, start: clip.start ?? 0, end: clip.end ?? clip.duration };
+  for (const id of ['trim-start', 'trim-end']) $(id).max = clip.duration.toFixed(2);
+  $('trim-start').value = trim.start;
+  $('trim-end').value = trim.end;
+  renderTrim();
+  seekTrim(trim.start);
+  $('trim-sheet').hidden = false;
+}
+
+function renderTrim() {
+  $('trim-start-label').textContent = trimTime(trim.start);
+  $('trim-end-label').textContent = trimTime(trim.end);
+  const all = trim.start <= 0.05 && trim.end >= trim.clip.duration - 0.05;
+  $('trim-info').textContent = all
+    ? `Using all ${trim.clip.duration.toFixed(1)}s (stylr skips the very start and end)`
+    : `Using ${(trim.end - trim.start).toFixed(1)}s of ${trim.clip.duration.toFixed(1)}s`;
+}
+
+function seekTrim(t) {
+  trim.el.pause();
+  $('trim-play').textContent = '▶ Play this part';
+  try { trim.el.currentTime = Math.min(Math.max(0, t), Math.max(0, trim.clip.duration - 0.05)); } catch {}
+}
+
+function onTrimInput(which) {
+  let start = Number($('trim-start').value);
+  let end = Number($('trim-end').value);
+  // Keep at least MIN_TRIM seconds: the handle being dragged pushes the other one.
+  if (end - start < MIN_TRIM) {
+    if (which === 'start') {
+      end = Math.min(trim.clip.duration, start + MIN_TRIM);
+      start = end - MIN_TRIM;
+    } else {
+      start = Math.max(0, end - MIN_TRIM);
+      end = start + MIN_TRIM;
+    }
+  }
+  Object.assign(trim, { start, end });
+  $('trim-start').value = start;
+  $('trim-end').value = end;
+  renderTrim();
+  seekTrim(which === 'start' ? start : end);
+}
+
+function closeTrim(save) {
+  if (!trim) return;
+  const { clip, el, start, end } = trim;
+  if (save) {
+    const all = start <= 0.05 && end >= clip.duration - 0.05;
+    if (all) { delete clip.start; delete clip.end; } else Object.assign(clip, { start, end });
+    state.plan = null; // the editor plans again with the new part
+    saveMetaSoon();
+  }
+  disposeVideo(el);
+  trim = null;
+  $('trim-sheet').hidden = true;
+  renderClips();
+}
+
+$('trim-start').addEventListener('input', () => onTrimInput('start'));
+$('trim-end').addEventListener('input', () => onTrimInput('end'));
+$('trim-play').addEventListener('click', () => {
+  const { el } = trim;
+  if (!el.paused) { seekTrim(trim.start); return; }
+  try { el.currentTime = trim.start; } catch {}
+  el.play().catch(() => {});
+  $('trim-play').textContent = '❚❚ Stop';
+});
+$('trim-stage').addEventListener('timeupdate', () => {
+  if (trim && !trim.el.paused && trim.el.currentTime >= trim.end) { try { trim.el.currentTime = trim.start; } catch {} } // loop the part
+}, true);
+$('trim-reset').addEventListener('click', () => {
+  $('trim-start').value = 0;
+  $('trim-end').value = trim.clip.duration;
+  Object.assign(trim, { start: 0, end: trim.clip.duration });
+  renderTrim();
+  seekTrim(0);
+});
+$('trim-done').addEventListener('click', () => closeTrim(true));
+$('trim-sheet').addEventListener('click', (e) => { if (e.target === $('trim-sheet')) closeTrim(false); });
 
 // ---------- sound ----------
 
@@ -393,6 +497,7 @@ function finishSound(buffer, baseAnalysis) {
  * @param {{name: string, artist?: string, artwork?: string, kind: 'search'|'file'|'video'}} meta
  */
 async function importSound(file, meta) {
+  if (analyzing) { toast('Still reading the last sound. One moment…'); return; }
   if (file.size > MAX_SOUND_BYTES) {
     toast('That file is too big to read on a phone. Trim it or pick a shorter one.');
     return;
@@ -424,17 +529,21 @@ async function importSound(file, meta) {
   renderSound();
 }
 
+let searchToken = 0;
 async function runSongSearch(query) {
   const box = $('song-results');
   if (query.trim().length < 2) return;
+  const token = ++searchToken;
   box.innerHTML = '<p class="muted"><span class="spinner"></span>Searching…</p>';
   try {
     const { previews, full } = await searchSongs(query);
+    if (token !== searchToken) return; // a newer search has started: its results win
     state.songResults = previews;
     state.fullResults = full;
     if (!previews.length && !full.length) box.innerHTML = '<p class="muted">No songs found. Try the artist name, or fewer words.</p>';
     else renderSongResults();
   } catch (error) {
+    if (token !== searchToken) return;
     state.songResults = [];
     state.fullResults = [];
     box.innerHTML = `<p class="muted">${escapeHtml(error.message)} You can still import a song file below.</p>`;
@@ -545,6 +654,7 @@ function renderSound(message = 'Reading the sound…') {
   $('opt-video').classList.toggle('selected', kind === 'video');
   $('opt-none').classList.toggle('selected', !state.sound && !analyzing);
   $('sound-next').disabled = analyzing;
+  $('sound-next').textContent = state.visitedEditor ? 'Back to the editor' : 'Next: choose your quote';
   renderSongResults();
 
   if (analyzing) {
@@ -792,7 +902,7 @@ async function rebuild({ autoplay = false } = {}) {
   }
   try {
     state.plan = makePlan({
-      clips: state.clips.map((c) => ({ id: c.id, duration: c.duration, photo: Boolean(c.photo) })),
+      clips: state.clips.map((c) => ({ id: c.id, duration: c.duration, photo: Boolean(c.photo), start: c.start, end: c.end })),
       analysis: effectiveAnalysis(),
       targetLength: state.length,
       beatsPerCut: PACES[state.pace].beatsPerCut,
@@ -819,6 +929,7 @@ async function rebuild({ autoplay = false } = {}) {
     exportAudio: state.exportAudio,
   });
   $('edit-info').textContent = `${state.plan.segments.length} cuts · ${state.plan.duration.toFixed(1)}s`;
+  $('export-audio-row').hidden = !state.sound; // only songs can be left out
   renderTimeline();
   if (state.sound) renderSoundPanel();
   saveMetaSoon();
@@ -927,6 +1038,7 @@ async function exportVideo() {
         try { localStorage.setItem(SYNC_KEY, JSON.stringify({ ua: navigator.userAgent, lead: measuredLead, at: Date.now() })); } catch {}
       }
       if (exportCancelled) throw new Error('Export cancelled.');
+      if (document.hidden) throw new Error('Export was interrupted. Keep stylr open on screen while it renders.');
     }
     $('export-title').textContent = 'Rendering your edit…';
     await engine.showStill(0);
@@ -958,7 +1070,8 @@ async function exportVideo() {
     try { await wakeLock?.release(); } catch {}
     wakeLock = null;
     exporting = false;
-    engine.setResolution(PREVIEW_WIDTH);
+    engine.setResolution(PREVIEW_WIDTH); // resizing clears the canvas: paint the still again
+    engine.showStill(0);
   }
 }
 
@@ -1083,6 +1196,12 @@ $('text-size').addEventListener('input', (e) => {
   sizeFrame = requestAnimationFrame(() => { refreshOverlay(); saveMetaSoon(); });
 });
 $('guides').addEventListener('change', (e) => engine.setOptions({ showGuides: e.target.checked }));
+$('retune-sync').addEventListener('click', () => {
+  measuredLead = null;
+  engine.exportLead = 1 / 60;
+  try { localStorage.removeItem(SYNC_KEY); } catch {}
+  toast('Beat sync will be measured again on your next export.');
+});
 
 $('start').addEventListener('click', () => {
   if (!$('resume').hidden && !confirm('Start a new edit? Your last edit will be replaced.')) return;
@@ -1090,7 +1209,7 @@ $('start').addEventListener('click', () => {
   drafts.clearDraft().catch(() => {});
   show('clips');
 });
-$('resume').addEventListener('click', resumeDraft);
+$('resume').addEventListener('click', () => resumeDraft());
 
 $('clip-input').addEventListener('change', async (e) => {
   const files = e.target.files;
@@ -1129,9 +1248,13 @@ $('song-search').addEventListener('submit', (e) => {
 $('song-query').addEventListener('input', (e) => {
   const q = e.target.value;
   if (q.trim().length >= 3) searchSoon(q, 500); // search as you type
-  else if (!q.trim()) { lastQuery = ''; state.songResults = []; state.fullResults = []; renderSongResults(); }
+  else if (!q.trim()) { lastQuery = ''; searchToken++; state.songResults = []; state.fullResults = []; renderSongResults(); }
 });
-$('opt-none').addEventListener('click', () => { clearSound(); renderSound(); });
+$('opt-none').addEventListener('click', () => {
+  if (analyzing) return; // a song is still loading: let it finish (or pick none afterwards)
+  clearSound();
+  renderSound();
+});
 $('sound-next').addEventListener('click', () => { stopPreview(); show(state.visitedEditor ? 'editor' : 'quote'); });
 
 // Viral text formats: tap one to start from it.
