@@ -31,7 +31,7 @@ function shuffled(list, random) {
 }
 
 /**
- * @param {{clips: {id: string, duration: number}[], analysis: object, targetLength: number,
+ * @param {{clips: {id: string, duration: number, photo?: boolean}[], analysis: object, targetLength: number,
  *          beatsPerCut: number, seed: number, musicStart?: number, ordered?: boolean}} input
  */
 export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, musicStart, ordered = false, minimumShot = 0.35, maxStretch = 2 }) {
@@ -102,11 +102,17 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
     const timelineDuration = bounds[i + 1] - timelineStart;
     const clip = nextClip(timelineDuration);
     lastId = clip.id;
-    const room = Math.max(0.1, clip.duration - 0.05);
+    // Skip the first and last moments of a video (pressing record, reaching for the phone)
+    // when there's enough footage without them.
+    const trim = !clip.photo && clip.duration > 2.5;
+    let lo = trim ? Math.min(0.8, clip.duration * 0.1) : 0;
+    let hi = Math.max(0.1, clip.duration - 0.05 - (trim ? Math.min(0.6, clip.duration * 0.08) : 0));
+    if (hi - lo < timelineDuration) { lo = 0; hi = Math.max(0.1, clip.duration - 0.05); }
+    const room = hi - lo;
     let sourceStart, sourceDuration;
     if (room >= timelineDuration) {
-      let s = cursors.has(clip.id) ? cursors.get(clip.id) : between(0, (room - timelineDuration) * 0.5);
-      if (s + timelineDuration > room) s = between(0, room - timelineDuration);
+      let s = cursors.has(clip.id) ? cursors.get(clip.id) : lo + between(0, (room - timelineDuration) * 0.5);
+      if (s < lo || s + timelineDuration > hi) s = lo + between(0, room - timelineDuration);
       sourceStart = s;
       sourceDuration = timelineDuration;
       cursors.set(clip.id, s + timelineDuration);

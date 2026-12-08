@@ -14,7 +14,9 @@ no accounts, no cost. Your videos never leave your phone: all editing happens on
 - 🔎 **Any song:** search millions of songs by name or artist as you type, with your recently used songs one tap away (free 30-second previews, looped on the beat to fill 45s edits), import any audio file, or take the sound from any video (saved TikToks/Reels, screen recordings)
 - 🎵 Finds the beat of your song and cuts your clips right on it (it also picks the most energetic part, or drag along the song's energy wave to choose your own start, snapped to a downbeat)
 - ✂️ **Auto** cut speed (faster cuts when the song gets loud, slower in quiet parts) or Chill / Steady / Hype, 15 / 30 / 45 second edits that loop cleanly, shuffled or in the order you added them
+- 📷 Mix in photos for a photo dump: each one slowly zooms while it's on screen
 - 💥 Beat effects: zoom punch on every cut, flash or shake on the drop
+- 🎨 Filters: Vivid, Golden hour, Cool, Film, Moody, B&W
 - 💬 42 built-in quotes, viral templates (POV:, me when…, nobody: / me:…), write your own, ★ save favourites, or get free **AI ideas** (Cloudflare Workers AI)
 - 🥁 Two-part quotes: the punchline pops up on the song's real drop (the biggest jump in energy); or reveal the text word by word or line by line on the beat
 - 🔤 TikTok-style text: outline / shadow / boxed, 4 fonts, colours, size, and drag it anywhere (safe-zone guides keep it clear of TikTok's buttons)
@@ -23,6 +25,8 @@ no accounts, no cost. Your videos never leave your phone: all editing happens on
 - #️⃣ Ready-to-paste caption + hashtags after export (AI-written, with an offline fallback, and a 🎵 song credit when you used a searched song); tap to copy
 - 💾 Your edit autosaves on the phone: close the app and pick up where you left off
 - 🔀 One tap for another version: same clips and text, new cuts, exported again
+- ↩︎ Remix the cuts as often as you like, and undo back to a version you liked
+- 🎬 Shots skip the first and last moments of each video (pressing record, reaching for the phone)
 - ✋ Cancel an export at any time and keep editing
 
 ---

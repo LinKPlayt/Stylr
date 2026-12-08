@@ -3,7 +3,8 @@ import { analyzeBeats, createTapTempo, downbeatTimes, gridAnalysis, prepareSampl
 import * as drafts from './drafts.js';
 import { Engine, audioContext, decodeAudio, makeClickBuffer, unlockAudio } from './engine.js';
 import { FX_OPTIONS } from './fx.js';
-import { cloneVideo, disposeVideo, dropWorkerMedia, grabThumbnail, loadVideo } from './media.js';
+import { LOOK_OPTIONS } from './looks.js';
+import { PHOTO_SECONDS, cloneVideo, disposeVideo, dropWorkerMedia, grabThumbnail, isImageFile, loadPhoto, loadVideo } from './media.js';
 import { MAX_SOUND_BYTES, SOUND_ACCEPT, fetchPreview, searchSongs, stopPreview, togglePreview } from './music.js';
 import { PACES, makePlan } from './planner.js';
 import { AI_VIBES, CATEGORIES, generateCaption, generateQuotes, loadLibrary } from './quotes.js';
@@ -12,11 +13,13 @@ import {
   buildOverlay, moveOverlay, overlayContains, pulseTimesFor,
 } from './text.js';
 
-const MAX_CLIPS = 12;
+const MAX_CLIPS = 20; // photos are light; videos are capped lower (iOS decoder limits)
+const MAX_VIDEOS = 12;
 // The preview renders at 720 wide (smooth on older iPhones); exports use the chosen quality.
 const PREVIEW_WIDTH = 720;
 const SETTING_OPTIONS = {
   fx: FX_OPTIONS,
+  look: LOOK_OPTIONS,
   order: { shuffle: 'Mix it up', ordered: 'As added' },
   quality: { 1080: '1080p (best)', 720: '720p (faster)' },
 };
@@ -38,9 +41,11 @@ const state = {
   quote: null,
   style: { ...DEFAULT_STYLE },
   fx: 'zoom',
+  look: 'natural',
   order: 'shuffle',
   quality: '1080',
   seed: newSeed(),
+  seedHistory: [], // earlier remixes, for Undo
   plan: null,
   overlay: null,
   category: null,
@@ -76,7 +81,7 @@ function show(screen) {
   if (screen === 'clips') renderClips();
   if (screen === 'sound') renderSound();
   if (screen === 'quote') renderQuotes();
-  if (screen === 'editor') { state.visitedEditor = true; renderSoundPanel(); rebuild(); }
+  if (screen === 'editor') { state.visitedEditor = true; renderSoundPanel(); renderUndo(); rebuild(); }
 }
 
 const nextFrame = () => new Promise((r) => setTimeout(r, 30));
@@ -136,7 +141,7 @@ function saveMetaSoon() {
       } : null,
       settings: {
         length: state.length, pace: state.pace, manualBpm: state.manualBpm, musicStart: state.musicStart,
-        style: state.style, fx: state.fx, order: state.order, quality: state.quality, seed: state.seed,
+        style: state.style, fx: state.fx, look: state.look, order: state.order, quality: state.quality, seed: state.seed,
       },
       quote: state.quote,
     }).catch(draftWarn);
@@ -201,6 +206,13 @@ async function resumeDraft() {
 // ---------- clips ----------
 
 async function loadClip(file, { id = uid(), name = file.name ?? 'clip' } = {}) {
+  if (isImageFile(file)) {
+    const photo = await loadPhoto(file);
+    return {
+      id, name, photo: true, file: photo.blob, source: photo.source, duration: PHOTO_SECONDS,
+      width: photo.width, height: photo.height, thumb: await grabThumbnail(photo.el), els: [photo.el],
+    };
+  }
   const video = await loadVideo(pool, file, id);
   const clip = {
     id, name, file: video.blob, source: video.source, duration: video.duration,
@@ -240,8 +252,12 @@ async function importClips(list) {
   const failed = [];
   for (let i = 0; i < list.length; i++) {
     if (state.clips.length >= MAX_CLIPS) {
-      toast(`You can use up to ${MAX_CLIPS} clips per edit.`);
+      toast(`You can use up to ${MAX_CLIPS} clips and photos per edit.`);
       break;
+    }
+    if (!isImageFile(list[i]) && state.clips.filter((c) => !c.photo).length >= MAX_VIDEOS) {
+      toast(`You can use up to ${MAX_VIDEOS} videos per edit (plus photos).`);
+      continue;
     }
     $('clip-status').textContent = `Importing ${i + 1} of ${list.length}…`;
     renderClips();
@@ -250,7 +266,7 @@ async function importClips(list) {
       state.clips.push(clip);
       saveMedia(clip.id, clip.file);
     } catch (error) {
-      failed.push(list[i].name || 'video');
+      failed.push(list[i].name || 'file');
       console.warn('clip import failed', list[i].name, list[i].type, list[i].size, error);
     }
     renderClips();
@@ -260,8 +276,8 @@ async function importClips(list) {
   saveMetaSoon();
   if (failed.length) {
     toast(failed.length === list.length
-      ? 'Couldn’t open that video. Try one recorded on your iPhone camera, or save it to Photos first.'
-      : `Couldn’t open ${failed.length} of your videos. The rest were added.`);
+      ? 'Couldn’t open that. Try a video or photo from your camera roll, or save it to Photos first.'
+      : `Couldn’t open ${failed.length} of your files. The rest were added.`);
   }
 }
 
@@ -302,7 +318,7 @@ function renderClips() {
     if (clip.thumb) tile.style.backgroundImage = `url(${clip.thumb})`;
     tile.innerHTML = `<span class="num">${index + 1}</span>`
       + (clip.thumb ? '' : '<span class="film">🎬</span>')
-      + `<span class="dur">${clip.duration.toFixed(1)}s</span>`
+      + `<span class="dur">${clip.photo ? '📷' : `${clip.duration.toFixed(1)}s`}</span>`
       + '<button class="remove" aria-label="Remove">✕</button>'
       + (selectedClip === clip.id
         ? `<div class="move"><button data-move="-1" aria-label="Move earlier" ${index === 0 ? 'disabled' : ''}>‹</button><button data-move="1" aria-label="Move later" ${index === state.clips.length - 1 ? 'disabled' : ''}>›</button></div>`
@@ -670,7 +686,7 @@ async function rebuild({ autoplay = false } = {}) {
   const token = ++buildToken;
   const wasPlaying = engine.playing || autoplay;
   // A single clip gets a twin <video> so the next shot can load while the current one plays.
-  if (state.clips.length === 1 && state.clips[0].els.length === 1) {
+  if (state.clips.length === 1 && state.clips[0].els.length === 1 && !state.clips[0].photo) {
     state.clips[0].els.push(cloneVideo(pool, state.clips[0].source));
   }
   if (state.sound && state.musicStart != null) {
@@ -684,7 +700,7 @@ async function rebuild({ autoplay = false } = {}) {
   }
   try {
     state.plan = makePlan({
-      clips: state.clips.map((c) => ({ id: c.id, duration: c.duration })),
+      clips: state.clips.map((c) => ({ id: c.id, duration: c.duration, photo: Boolean(c.photo) })),
       analysis: effectiveAnalysis(),
       targetLength: state.length,
       beatsPerCut: PACES[state.pace].beatsPerCut,
@@ -707,6 +723,7 @@ async function rebuild({ autoplay = false } = {}) {
     animation: state.style.animation,
     pulseTimes: pulseTimesFor(state.overlay, state.style.animation, state.plan.downbeatTimes),
     fx: state.fx,
+    look: state.look,
   });
   $('edit-info').textContent = `${state.plan.segments.length} cuts · ${state.plan.duration.toFixed(1)}s`;
   renderTimeline();
@@ -897,7 +914,7 @@ function resetEdit() {
   for (const clip of state.clips) disposeClip(clip);
   Object.assign(state, {
     clips: [], sound: null, quote: null, plan: null, overlay: null, musicStart: null, visitedEditor: false,
-    seed: newSeed(), aiQuotes: [], exportFile: null, captions: null,
+    seed: newSeed(), seedHistory: [], aiQuotes: [], exportFile: null, captions: null,
   });
   selectedClip = null;
 }
@@ -917,8 +934,10 @@ document.querySelectorAll('.segmented').forEach((group) => {
 });
 
 document.querySelectorAll('.tab').forEach((tab) => {
+  tab.setAttribute('role', 'tab');
+  tab.setAttribute('aria-selected', String(tab.classList.contains('on')));
   tab.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === tab));
+    document.querySelectorAll('.tab').forEach((t) => { t.classList.toggle('on', t === tab); t.setAttribute('aria-selected', String(t === tab)); });
     document.querySelectorAll('.panel').forEach((p) => { p.hidden = p.dataset.panel !== tab.dataset.tab; });
   });
 });
@@ -943,6 +962,7 @@ document.querySelectorAll('select[data-setting]').forEach((select) => {
     state[key] = select.value;
     saveMetaSoon();
     if (key === 'fx') engine.setOptions({ fx: state.fx });
+    else if (key === 'look') engine.setLook(state.look);
     else if (key === 'order') rebuild();
     // quality only changes the export; the preview always renders at PREVIEW_WIDTH
   });
@@ -1054,7 +1074,20 @@ $('surprise').addEventListener('click', async () => {
 $('quote-next').addEventListener('click', () => show('editor'));
 $('quote-skip').addEventListener('click', () => { state.quote = null; saveMetaSoon(); show('editor'); });
 
-$('remix').addEventListener('click', () => { state.seed = newSeed(); rebuild(); });
+function renderUndo() { $('undo-remix').hidden = !state.seedHistory.length; }
+$('remix').addEventListener('click', () => {
+  state.seedHistory = [...state.seedHistory.slice(-19), state.seed];
+  state.seed = newSeed();
+  renderUndo();
+  rebuild();
+});
+$('undo-remix').addEventListener('click', () => {
+  if (!state.seedHistory.length) return;
+  state.seed = state.seedHistory.at(-1);
+  state.seedHistory = state.seedHistory.slice(0, -1);
+  renderUndo();
+  rebuild();
+});
 $('export').addEventListener('click', exportVideo);
 
 $('share').addEventListener('click', shareExport);
@@ -1071,7 +1104,9 @@ $('remix-export').addEventListener('click', async () => {
   $('export-bar').style.width = '0%';
   $('export-pct').textContent = '0%';
   try {
+    state.seedHistory = [...state.seedHistory.slice(-19), state.seed];
     state.seed = newSeed();
+    renderUndo();
     await rebuild();
   } finally { remixing = false; }
   exportVideo();

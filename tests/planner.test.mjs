@@ -120,3 +120,16 @@ test('the punchline lands on the beat drop', () => {
   // flat energy keeps the old rule: first downbeat after 35%
   assert.equal(plan({ length: 15 }).revealTime, 6);
 });
+
+test('shots skip the first and last moments of long videos, but not photos', () => {
+  const clips = [{ id: 'v', duration: 10 }, { id: 'p', duration: 8, photo: true }];
+  for (let seed = 1; seed <= 20; seed++) {
+    const plan = makePlan({ clips, analysis: gridAnalysis(120, 40), targetLength: 30, beatsPerCut: 2, seed });
+    for (const s of plan.segments.filter((x) => x.clipId === 'v')) {
+      assert.ok(s.sourceStart >= 0.8 - 1e-9, `starts after the record tap (${s.sourceStart})`);
+      assert.ok(s.sourceStart + s.sourceDuration <= 10 - 0.6 + 1e-9, 'ends before the stop tap');
+    }
+  }
+  const short = makePlan({ clips: [{ id: 's', duration: 2 }, { id: 't', duration: 2 }], analysis: gridAnalysis(120, 20), targetLength: 15, beatsPerCut: 4, seed: 3 });
+  assert.ok(short.segments.every((s) => s.sourceStart + s.sourceDuration <= 2), 'short clips use all their footage');
+});

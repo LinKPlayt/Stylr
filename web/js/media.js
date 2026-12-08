@@ -215,6 +215,7 @@ export function cloneVideo(pool, source) {
 }
 
 export function disposeVideo(el) {
+  if (el.photo) { el.dispose(); return; }
   try {
     el.pause();
     if ('srcObject' in el) el.srcObject = null;
@@ -226,6 +227,7 @@ export function disposeVideo(el) {
 
 /** A small cover image for the clip grid, or null if no frame is available yet. */
 export async function grabThumbnail(el, time) {
+  if (el.photo) return photoThumbnail(el);
   if (el.readyState < 1) return null;
   try {
     if (Math.abs(el.currentTime - time) > 0.05) {
@@ -254,4 +256,114 @@ export async function grabThumbnail(el, time) {
   } catch {
     return null;
   }
+}
+
+// ---------- photos ----------
+// A photo becomes a "clip" too (photo dumps): it's cropped to 9:16 once at import, and a
+// stand-in element with a video-like API (currentTime runs while "playing") lets the engine
+// treat it like footage, slowly zooming in as time passes (Ken Burns).
+
+export const PHOTO_SECONDS = 8;
+const IMAGE_EXT = /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp|tiff?)$/i;
+export const isImageFile = (file) => /^image\//.test(file.type ?? '') || (!file.type && IMAGE_EXT.test(file.name ?? ''));
+
+const now = () => performance.now() / 1000;
+
+export class Photo extends EventTarget {
+  constructor(img, width, height, pan = 1) {
+    super();
+    Object.assign(this, { img, videoWidth: width, videoHeight: height, pan });
+    this.photo = true;
+    this.readyState = 4;
+    this.duration = PHOTO_SECONDS;
+    this.paused = true;
+    this.playbackRate = 1;
+    this._t = 0;
+    this._since = 0;
+  }
+
+  get currentTime() {
+    if (this.paused) return this._t;
+    return Math.min(PHOTO_SECONDS, this._t + (now() - this._since) * this.playbackRate);
+  }
+
+  set currentTime(value) {
+    this._t = Math.min(PHOTO_SECONDS, Math.max(0, Number(value) || 0));
+    this._since = now();
+    queueMicrotask(() => this.dispatchEvent(new Event('seeked')));
+  }
+
+  play() {
+    if (this.paused) { this._since = now(); this.paused = false; }
+    return Promise.resolve();
+  }
+
+  pause() {
+    if (!this.paused) { this._t = this.currentTime; this.paused = true; }
+  }
+
+  dispose() {
+    this.pause();
+    this.img.removeAttribute('src');
+  }
+}
+
+function decodeImage(url) {
+  const img = new Image();
+  img.decoding = 'async';
+  img.src = url;
+  return (img.decode ? img.decode() : new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; })).then(() => img);
+}
+
+/**
+ * Loads a picked photo, cropped to fill 9:16 at 1080×1920 (smaller to keep, quicker to draw).
+ * @returns {Promise<{el: Photo, blob: Blob, source, duration: number, width: number, height: number}>}
+ */
+export async function loadPhoto(file, { width: W = 1080, height: H = 1920 } = {}) {
+  const original = URL.createObjectURL(file);
+  let img;
+  try {
+    img = await decodeImage(original);
+  } catch {
+    throw new Error('unsupported');
+  } finally {
+    URL.revokeObjectURL(original);
+  }
+  const w = img.naturalWidth, h = img.naturalHeight;
+  if (!w || !h) throw new Error('unsupported');
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const scale = Math.max(W / w, H / h);
+  const sw = W / scale, sh = H / scale;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(img, (w - sw) / 2, (h - sh) / 2, sw, sh, 0, 0, W, H);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+  canvas.width = canvas.height = 0; // free it now (iOS caps total canvas memory)
+  if (!blob) throw new Error('unsupported');
+  const url = URL.createObjectURL(blob);
+  const cropped = await decodeImage(url);
+  const pan = Math.random() < 0.5 ? -1 : 1;
+  return { el: new Photo(cropped, W, H, pan), blob, source: { kind: 'src', value: url, revoke: true }, duration: PHOTO_SECONDS, width: w, height: h };
+}
+
+function photoThumbnail(photo) {
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 180;
+    canvas.height = 320;
+    canvas.getContext('2d').drawImage(photo.img, 0, 0, 180, 320);
+    return canvas.toDataURL('image/jpeg', 0.7);
+  } catch {
+    return null;
+  }
+}
+
+/** Slow zoom (and a little drift) for a photo at its current time. */
+export function kenBurns(photo) {
+  const p = Math.min(1, Math.max(0, photo.currentTime / PHOTO_SECONDS));
+  const scale = 1.02 + 0.1 * p;
+  return { scale, dx: photo.pan * (p - 0.5) * 0.04, dy: -0.015 * p };
 }

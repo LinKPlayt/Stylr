@@ -1,7 +1,8 @@
 // Plays an edit plan in real time onto a canvas (video + quote) with the music, and records
 // it with MediaRecorder. Real-time rendering is what Safari on iPhone supports reliably.
 import { fxAt } from './fx.js';
-import { settle } from './media.js';
+import { applyLook } from './looks.js';
+import { kenBurns, settle } from './media.js';
 import { segmentIndexAt } from './planner.js';
 import { CANVAS_W, drawOverlay, drawSafeZones } from './text.js';
 
@@ -73,6 +74,7 @@ export class Engine {
     this.plan = null;
     this.overlay = null;
     this.fx = 'none';
+    this.look = 'natural';
     this.showGuides = false;
     this.recording = false;
     this.playing = false;
@@ -127,6 +129,12 @@ export class Engine {
   setOptions(options) {
     Object.assign(this, options);
     this.redraw();
+  }
+
+  /** Changes the colour look; a paused frame is graded again from its video. */
+  setLook(look) {
+    this.look = look;
+    if (!this.playing && this.plan) this.showStill(this.stillTime ?? 0);
   }
 
   /** Repaints the paused frame (e.g. while dragging the text). */
@@ -311,11 +319,23 @@ export class Engine {
   _captureVideo(el) {
     if (!el || el.readyState < 2 || !el.videoWidth) return; // keep the last good frame
     const { width: W, height: H } = this.frameCanvas;
-    const vw = el.videoWidth, vh = el.videoHeight;
-    const scale = Math.max(W / vw, H / vh);
-    const sw = W / scale, sh = H / scale;
+    const ctx = this.frameCtx;
+    let draw;
+    if (el.photo) {
+      // Photos are already 9:16; zoom in slowly while they're on screen.
+      const kb = kenBurns(el);
+      const w = W * kb.scale, h = H * kb.scale;
+      const x = (W - w) / 2 + kb.dx * W, y = (H - h) / 2 + kb.dy * H;
+      draw = () => ctx.drawImage(el.img, x, y, w, h);
+    } else {
+      const vw = el.videoWidth, vh = el.videoHeight;
+      const scale = Math.max(W / vw, H / vh);
+      const sw = W / scale, sh = H / scale;
+      draw = () => ctx.drawImage(el, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H);
+    }
     try {
-      this.frameCtx.drawImage(el, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H);
+      draw();
+      applyLook(ctx, W, H, this.look, draw);
     } catch {}
   }
 

@@ -48,11 +48,11 @@
         <div class="step-head">
           <span class="step">STEP 1 OF 3</span>
           <h2>Add your clips</h2>
-          <p>3–10 videos of you work best: walking, posing, laughing, getting ready. Anything with movement.</p>
+          <p>3–10 videos of you work best: walking, posing, laughing, getting ready. Photos work too, for a photo dump.</p>
         </div>
         <div class="clip-grid" id="clip-grid">
           <label class="clip-add">
-            <input type="file" id="clip-input" accept="video/*,.mov,.mp4,.m4v" multiple hidden>
+            <input type="file" id="clip-input" accept="video/*,image/*,.mov,.mp4,.m4v,.heic,.heif" multiple hidden>
             <span class="plus">+</span><span>Add</span>
           </label>
         </div>
@@ -141,6 +141,7 @@
       <header class="topbar">
         <button class="back" data-go="quote">‹ Back</button>
         <span class="topbar-title" id="edit-info"></span>
+        <button class="link" id="undo-remix" hidden>↩︎ Undo remix</button>
       </header>
       <div class="editor">
         <div class="stage" id="stage">
@@ -169,8 +170,9 @@
               <button data-value="steady">Steady</button>
               <button data-value="hype">Hype</button>
             </div>
-            <div class="selects two">
+            <div class="selects three">
               <label><span>Beat effect</span><select data-setting="fx"></select></label>
+              <label><span>Filter</span><select data-setting="look"></select></label>
               <label><span>Clip order</span><select data-setting="order"></select></label>
             </div>
           </div>
