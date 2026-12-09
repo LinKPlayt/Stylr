@@ -172,7 +172,7 @@ function saveMetaNow() {
     clips: state.clips.map((c) => ({ id: c.id, name: c.name, start: c.start, end: c.end })),
     sound: state.sound ? {
       name: state.sound.name, artist: state.sound.artist, artwork: state.sound.artwork, kind: state.sound.kind,
-      id: state.sound.id, full: Boolean(state.sound.full), baseAnalysis: state.sound.baseAnalysis, beatFixes: state.sound.beatFixes ?? [],
+      id: state.sound.id, clipId: state.sound.clipId, full: Boolean(state.sound.full), baseAnalysis: state.sound.baseAnalysis, beatFixes: state.sound.beatFixes ?? [],
     } : null,
     settings: {
       length: state.length, pace: state.pace, manualBpm: state.manualBpm, musicStart: state.musicStart,
@@ -692,7 +692,8 @@ function renderSound(message = 'Reading the sound…') {
   const status = $('sound-status');
   const kind = state.sound?.kind;
   $('opt-song').classList.toggle('selected', kind === 'file');
-  $('opt-video').classList.toggle('selected', kind === 'video');
+  $('opt-video').classList.toggle('selected', kind === 'video' && !state.sound?.clipId);
+  renderClipSounds();
   $('opt-none').classList.toggle('selected', !state.sound && !analyzing);
   $('sound-next').disabled = analyzing;
   $('sound-next').textContent = state.visitedEditor ? 'Back to the editor' : 'Next: choose your quote';
@@ -708,6 +709,23 @@ function renderSound(message = 'Reading the sound…') {
       <span class="muted">Tap along to the sound you plan to use, or set the tempo. You'll hear a click in the preview (it's not in the export). When you post, line up the sound's first beat with the start of the video.</span>
       ${bpmControls('bpm-value')}`;
     wireBpm(status, 'bpm-value');
+  }
+}
+
+/** Filmed yourself to music? Use the sound of a clip you already added. */
+function renderClipSounds() {
+  const videos = state.clips.filter((c) => !c.photo && c.duration >= 2);
+  $('clip-sounds').hidden = !videos.length;
+  const box = $('clip-sound-chips');
+  box.innerHTML = '';
+  for (const clip of videos) {
+    const n = state.clips.indexOf(clip) + 1;
+    const chip = document.createElement('button');
+    chip.className = 'chip' + (state.sound?.clipId === clip.id ? ' on' : '');
+    chip.textContent = `🎬 Clip ${n} · ${formatTime(clip.duration)}`;
+    chip.disabled = analyzing;
+    chip.addEventListener('click', () => importSound(clip.file, { kind: 'video', name: `Sound from clip ${n}`, clipId: clip.id }));
+    box.appendChild(chip);
   }
 }
 
@@ -860,7 +878,7 @@ async function runAI() {
   } catch (error) {
     const library = await loadLibrary();
     state.aiQuotes = [...library].sort(() => Math.random() - 0.5).slice(0, 5).map((q) => ({ ...q, id: `lib-${q.id}` }));
-    toast(/slow down/i.test(error.message) ? error.message : 'AI ideas aren’t available right now, so here are some picks from the library.');
+    toast(/slow down/i.test(error.message) && error.name !== 'AbortError' ? error.message : 'AI ideas aren’t available right now, so here are some picks from the library.');
   }
   button.disabled = false;
   button.textContent = 'More ideas';
@@ -1160,10 +1178,14 @@ function closeExportSheet() {
   engine.showStill(0);
 }
 
+let captionToken = 0;
 async function loadCaptions() {
   const list = $('caption-list');
+  const token = ++captionToken;
   list.innerHTML = '<p class="muted"><span class="spinner"></span>Writing captions…</p>';
-  state.captions = await generateCaption(state.quote);
+  const captions = await generateCaption(state.quote);
+  if (token !== captionToken) return; // a newer request (More, or another export) wins
+  state.captions = captions;
   const tags = state.captions.hashtags.join(' ');
   const credit = state.sound?.kind === 'search' ? `🎵 ${state.sound.name}${state.sound.artist ? ` – ${state.sound.artist}` : ''}` : '';
   list.innerHTML = '';
@@ -1381,6 +1403,7 @@ $('surprise').addEventListener('click', async () => {
   const choices = state.category === 'saved' && state.saved.length
     ? state.saved
     : library.filter((q) => !state.category || state.category === 'saved' || q.category === state.category);
+  if (!choices.length) return;
   selectQuote(choices[Math.floor(Math.random() * choices.length)]);
 });
 $('quote-next').addEventListener('click', () => show('editor'));

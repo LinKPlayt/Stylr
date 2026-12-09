@@ -20,12 +20,12 @@ no accounts, no cost. Your videos never leave your phone: all editing happens on
 - 🪄 One-tap vibes (Clean, Hype, Aesthetic, Golden hour, Moody, Vintage) set the cut speed, effect, filter and text style together
 - 💬 78 built-in quotes (now with Confidence and POV), viral templates (POV:, me when…, nobody: / me:…), write your own, ★ save favourites, or get free **AI ideas** (Cloudflare Workers AI)
 - 🥁 Two-part quotes: the punchline pops up on the song's real drop (the biggest jump in energy); or reveal the text word by word or line by line on the beat
-- 🔤 TikTok-style text: outline / shadow / boxed, 4 fonts, colours, size, and drag it anywhere (safe-zone guides keep it clear of TikTok's buttons)
+- 🔤 TikTok-style text: outline / shadow / boxed, 4 fonts, colours, size, and drag it anywhere (safe-zone guides keep it clear of TikTok's buttons); long text shrinks to fit and long words wrap, so nothing gets cut off
 - 🔇 "No sound" mode: cut to a tempo (tap along), then add a trending sound inside TikTok
 - 🔕 Export without the song, then add the full official sound in TikTok or Reels (the cuts follow its beat)
 - ✨ Updates itself: when a new version is out, tap **Update now** and stylr reopens where you were, with your edit
 - 📲 Exports a 1080×1920 (or 720p) video → **Save Video** to Photos or share straight to TikTok/Instagram
-- #️⃣ Ready-to-paste caption + hashtags after export (AI-written, with an offline fallback, and a 🎵 song credit when you used a searched song); tap to copy
+- #️⃣ Ready-to-paste caption + hashtags after export (AI-written, with a varied offline fallback, and a 🎵 song credit when you used a searched song); tap to copy
 - 💾 Your edit autosaves on the phone: close the app and pick up where you left off
 - 🥁 Beat feels off? Fix it in one tap: ½ speed, 2× speed, shift half a beat, or move the “1” of the bar
 - 🔀 One tap for another version: same clips and text, new cuts, exported again
@@ -91,7 +91,8 @@ stylr shows quotes from its built-in library instead.
    mistake? Tap **Undo**. Tap a clip to move it earlier or later, or tap ✂️ to trim it: drag the start and end handles, tap ▶
    to watch just that part, then **Done**. stylr only cuts from the part you kept.
 3. **Pick a sound:** search for any song and tap **Use**, import a song file, take the sound
-   from any video, or *No sound* (tap the tempo, add the sound when you post).
+   from any video (or straight from one of the clips you added, if you filmed to music), or
+   *No sound* (tap the tempo, add the sound when you post).
 4. **Pick a quote:** from the library, start from a template, write your own, or tap
    **Generate ideas**.
 5. **Preview:** tap to play or pause (it carries on where it stopped), drag along the bar

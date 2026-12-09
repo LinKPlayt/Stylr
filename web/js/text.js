@@ -45,8 +45,21 @@ function applyCase(text, textCase) {
   return text;
 }
 
+/** Splits a word too wide for a line (a link, "sooooooo…") into pieces that fit. */
+function breakWord(ctx, word, maxWidth) {
+  if (ctx.measureText(word).width <= maxWidth) return [word];
+  const pieces = [];
+  let piece = '';
+  for (const ch of word) { // by code point, so emoji stay whole
+    if (piece && ctx.measureText(piece + ch).width > maxWidth) { pieces.push(piece); piece = ch; }
+    else piece += ch;
+  }
+  if (piece) pieces.push(piece);
+  return pieces;
+}
+
 function wrap(ctx, paragraph, maxWidth) {
-  const words = paragraph.split(/\s+/).filter(Boolean);
+  const words = paragraph.split(/\s+/).filter(Boolean).flatMap((w) => breakWord(ctx, w, maxWidth));
   if (!words.length) return [''];
   const lines = [];
   let line = words[0];
@@ -81,7 +94,18 @@ export const wordCount = (text) => text.split(/\s+/).filter(Boolean).length;
 export function layoutText(blocks, style, width = CANVAS_W) {
   const chars = blocks.join(' ').length;
   const base = chars < 90 ? 0.06 : chars < 160 ? 0.051 : 0.044;
-  const size = Math.round(width * base * (style.size ?? 1));
+  let size = Math.round(width * base * (style.size ?? 1));
+  // Long text (many lines, or big text size) shrinks until it fits between the safe margins.
+  const maxHeight = (width / CANVAS_W) * (CANVAS_H - SAFE_MARGIN * 2);
+  for (let i = 0; i < 8; i++) {
+    const layout = layoutAt(blocks, style, width, size);
+    if (layout.height <= maxHeight || size <= 18) return layout;
+    size = Math.max(18, Math.floor(size * Math.max(0.6, Math.sqrt(maxHeight / layout.height))));
+  }
+  return layoutAt(blocks, style, width, size);
+}
+
+function layoutAt(blocks, style, width, size) {
   const padding = Math.round(size * 0.55);
   const lineHeight = Math.round(size * 1.22);
   const ctx = document.createElement('canvas').getContext('2d');
