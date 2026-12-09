@@ -1,7 +1,7 @@
 // Offline support (network-first, so updates show up right away) and a /media/ route that
 // serves imported videos with proper byte-range responses. iOS Safari sometimes stalls on
 // blob: URLs for video; a normal same-origin URL with range support plays reliably.
-const CACHE = 'stylr-v8';
+const CACHE = 'stylr-v9';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'quotes.json',
   'js/app.js', 'js/audio.js', 'js/beat.js', 'js/drafts.js', 'js/engine.js', 'js/fx.js', 'js/looks.js', 'js/music.js',
@@ -88,7 +88,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(serveMedia(event.request, decodeURIComponent(url.pathname.slice('/media/'.length))));
     return;
   }
-  if (url.pathname.startsWith('/api/')) return;
+  // The API and the update check always go to the network (and never fill the cache).
+  if (url.pathname.startsWith('/api/') || url.pathname.endsWith('/version.json')) return;
   event.respondWith(
     fetch(event.request)
       .then((response) => {

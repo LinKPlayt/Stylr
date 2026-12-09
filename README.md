@@ -32,7 +32,8 @@ no accounts, no cost. Your videos never leave your phone: all editing happens on
 - ↩︎ Remix the cuts as often as you like, and undo back to a version you liked
 - 🎬 Shots skip the first and last moments of each video (pressing record, reaching for the phone), or ✂️ trim any clip yourself to just the part you want
 - ✋ Cancel an export at any time and keep editing; if an export fails, retry it (or retry at 720p, lighter for older iPhones)
-- 🛟 Starting a new edit asks first, so your last edit is never wiped by accident
+- 🛟 Starting a new edit asks first, so your last edit is never wiped by accident, and a removed clip can be put back with Undo
+- ⏯️ Pause and carry on where you stopped, or scrub the preview to any moment
 
 ---
 
@@ -86,14 +87,15 @@ stylr shows quotes from its built-in library instead.
 ## Using it
 
 1. **New edit** → pick 15, 30 or 45 seconds.
-2. **Add your clips:** pick videos from Photos (3–10 works best, up to 12). Tap a clip to
-   move it earlier or later, or tap ✂️ to trim it: drag the start and end handles, tap ▶
+2. **Add your clips:** pick videos from Photos (3–10 works best, up to 12). Removed one by
+   mistake? Tap **Undo**. Tap a clip to move it earlier or later, or tap ✂️ to trim it: drag the start and end handles, tap ▶
    to watch just that part, then **Done**. stylr only cuts from the part you kept.
 3. **Pick a sound:** search for any song and tap **Use**, import a song file, take the sound
    from any video, or *No sound* (tap the tempo, add the sound when you post).
 4. **Pick a quote:** from the library, start from a template, write your own, or tap
    **Generate ideas**.
-5. **Preview:** tap to play, drag the text to move it. The tabs change cuts & effects, text
+5. **Preview:** tap to play or pause (it carries on where it stopped), drag along the bar
+   under the video to jump to any moment, drag the text to move it. The tabs change cuts & effects, text
    style, the song's start point, and export quality. **Remix** re-cuts the same clips a new way.
 6. **Export:** keep stylr open on screen while it renders (it records in real time, so a
    15s edit takes about 15s). Then tap **Save to Photos / Share**, and copy a caption.

@@ -84,12 +84,20 @@ const isEditor = () => document.querySelector('[data-screen="editor"]').classLis
 // ---------- helpers ----------
 
 let toastTimer;
-function toast(message) {
+/** @param {{label: string, run: () => void}} [action]  a button in the toast (e.g. Undo) */
+function toast(message, action) {
   const el = $('toast');
   el.textContent = message;
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'link toast-action';
+    b.textContent = action.label;
+    b.addEventListener('click', () => { el.hidden = true; action.run(); });
+    el.append(' ', b);
+  }
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 3800);
+  toastTimer = setTimeout(() => { el.hidden = true; }, action ? 6000 : 3800);
 }
 
 function show(screen) {
@@ -325,17 +333,42 @@ function disposeClip(clip) {
   dropWorkerMedia(clip.id);
 }
 
-function removeClip(id) {
-  const clip = state.clips.find((c) => c.id === id);
-  if (!clip) return;
+// A removed clip is kept for a few seconds so it can be put back (Undo).
+let removed = null; // { clip, index, timer }
+
+function forgetRemoved() {
+  if (!removed) return;
+  clearTimeout(removed.timer);
+  const { clip } = removed;
+  removed = null;
   disposeClip(clip);
-  state.clips = state.clips.filter((c) => c.id !== id);
-  if (draftsEnabled) {
-    drafts.deleteMedia(id).catch(() => {});
-    // No clips left: nothing to continue (saveMetaNow skips empty edits so the home screen
-    // can't overwrite a draft).
-    if (!state.clips.length) drafts.saveMeta({ savedAt: Date.now(), clips: [] }).catch(() => {});
-  }
+  if (draftsEnabled) drafts.deleteMedia(clip.id).catch(() => {});
+}
+
+function removeClip(id) {
+  const index = state.clips.findIndex((c) => c.id === id);
+  if (index < 0) return;
+  forgetRemoved();
+  const clip = state.clips[index];
+  state.clips.splice(index, 1);
+  if (selectedClip === id) selectedClip = null;
+  state.plan = null;
+  removed = { clip, index, timer: setTimeout(forgetRemoved, 6500) };
+  // No clips left: nothing to continue (saveMetaNow skips empty edits so the home screen
+  // can't overwrite a draft).
+  if (draftsEnabled && !state.clips.length) drafts.saveMeta({ savedAt: Date.now(), clips: [] }).catch(() => {});
+  renderClips();
+  saveMetaSoon();
+  toast(clip.photo ? 'Photo removed.' : 'Clip removed.', { label: 'Undo', run: undoRemove });
+}
+
+function undoRemove() {
+  if (!removed) return;
+  clearTimeout(removed.timer);
+  const { clip, index } = removed;
+  removed = null;
+  state.clips.splice(Math.min(index, state.clips.length), 0, clip);
+  state.plan = null;
   renderClips();
   saveMetaSoon();
 }
@@ -594,10 +627,18 @@ async function useSearchedSong(song) {
   if (analyzing) return;
   stopPreview();
   analyzing = true;
-  renderSound(song.full ? 'Downloading the full song…' : 'Downloading the song…');
+  const label = song.full ? 'Downloading the full song…' : 'Downloading the song…';
+  renderSound(label);
   let blob;
   try {
-    blob = await fetchPreview(song);
+    let shown = -1;
+    blob = await fetchPreview(song, (f) => {
+      const pct = Math.round(f * 100);
+      if (pct === shown || !analyzing) return;
+      shown = pct;
+      const b = $('sound-status').querySelector('b');
+      if (b) b.textContent = `${label.replace('…', '')} ${pct}%`;
+    });
   } catch (error) {
     analyzing = false;
     renderSound();
@@ -951,10 +992,11 @@ function unlockVideos() {
   }
 }
 
-async function startPlayback() {
+/** @param {number} [from] edit time to play from (default: the start) */
+async function startPlayback(from = 0) {
   unlockVideos();
   await unlockAudio();
-  engine.play({ loop: true });
+  engine.play({ loop: true, from });
 }
 
 engine.onStateChange = (playing) => { $('play-overlay').hidden = playing; };
@@ -994,12 +1036,49 @@ engine.onTime = (t) => { if (state.plan) $('timeline-fill').style.width = `${Mat
   });
   const end = () => {
     if (!drag) return;
-    if (!drag.moved) { if (engine.playing) engine.stop(); else startPlayback(); }
+    if (!drag.moved) { if (engine.playing) engine.stop(); else startPlayback(engine.stillTime ?? 0); } // pause / carry on
     else if (drag.onText) { syncControls(); saveMetaSoon(); }
     drag = null;
   };
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', () => { drag = null; });
+})();
+
+// Tap or drag along the timeline to jump to any moment.
+(() => {
+  const bar = $('scrub');
+  let scrub = null; // { resume, busy, pending }
+  const timeAt = (e) => {
+    const r = $('timeline').getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (state.plan?.duration ?? 0);
+  };
+  const seek = async (t) => {
+    $('timeline-fill').style.width = `${(t / state.plan.duration) * 100}%`;
+    if (scrub.busy) { scrub.pending = t; return; } // one seek at a time; the latest wins
+    scrub.busy = true;
+    await engine.showStill(t);
+    scrub.busy = false;
+    if (scrub.pending != null) { const next = scrub.pending; scrub.pending = null; seek(next); }
+  };
+  bar.addEventListener('pointerdown', (e) => {
+    if (!state.plan || exporting) return;
+    scrub = { resume: engine.playing, busy: false, pending: null };
+    engine.stop();
+    bar.setPointerCapture(e.pointerId);
+    seek(timeAt(e));
+  });
+  bar.addEventListener('pointermove', (e) => { if (scrub) seek(timeAt(e)); });
+  const end = async (e) => {
+    if (!scrub) return;
+    const { resume } = scrub;
+    const t = timeAt(e);
+    while (scrub.busy) await nextFrame();
+    scrub = null;
+    if (resume) startPlayback(t);
+    else engine.showStill(t);
+  };
+  bar.addEventListener('pointerup', end);
+  bar.addEventListener('pointercancel', end);
 })();
 
 // ---------- export ----------
@@ -1131,6 +1210,7 @@ document.addEventListener('visibilitychange', () => {
 // ---------- wiring ----------
 
 function resetEdit() {
+  forgetRemoved();
   for (const clip of state.clips) disposeClip(clip);
   Object.assign(state, {
     clips: [], sound: null, quote: null, plan: null, overlay: null, musicStart: null, visitedEditor: false,

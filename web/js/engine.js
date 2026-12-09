@@ -100,6 +100,8 @@ export class Engine {
   configure(edit) {
     this.stop();
     Object.assign(this, edit);
+    this.stillTime = 0; // a new edit starts from the top
+    this.lastT = null;
     this.cutTimes = edit.plan.segments.map((s) => s.timelineStart).filter((t) => t > 0);
     const byId = new Map(edit.clips.map((c) => [c.id, c]));
     const uses = new Map();
@@ -149,7 +151,9 @@ export class Engine {
   /** Shows a still frame (used before the first play and after settings change). */
   async showStill(t = 0) {
     if (!this.plan) return;
+    t = Math.min(Math.max(0, t), this.plan.duration - 0.001);
     this.stillTime = t;
+    this.lastT = null;
     const i = segmentIndexAt(this.plan, t);
     const seg = this.plan.segments[i];
     const el = this.segmentVideos[i];
@@ -166,14 +170,17 @@ export class Engine {
     this._composite(t);
   }
 
-  play({ loop = true } = {}) {
+  /** Plays the edit from `from` seconds (resuming after a pause or a scrub). */
+  play({ loop = true, from = 0 } = {}) {
     this._stopPlayback();
     if (!this.plan) return;
+    const { duration, musicStart } = this.plan;
+    if (this.recording || !(from > 0) || from >= duration - 0.1) from = 0;
     this.loop = loop;
     this.segIndex = -1;
     this.current = null;
     const lead = 0.12;
-    this._enterSegment(0, 0, false);
+    this._enterSegment(segmentIndexAt(this.plan, from), from, false);
 
     const ctx = audioContext();
     // Exports only ever contain the song; the metronome is a preview aid.
@@ -187,17 +194,17 @@ export class Engine {
       gain.connect(ctx.destination);
       if (this.recordDestination) gain.connect(this.recordDestination);
       const start = ctx.currentTime + lead;
-      const { duration, musicStart } = this.plan;
-      const fade = Math.min(0.35, duration);
+      const left = duration - from;
+      const fade = Math.min(0.35, left);
       gain.gain.setValueAtTime(0, start);
       gain.gain.linearRampToValueAtTime(1, start + 0.015); // no click at the first sample
-      gain.gain.setValueAtTime(1, start + duration - fade);
-      gain.gain.linearRampToValueAtTime(0, start + duration);
-      source.start(start, this.audioBuffer ? musicStart : 0, duration);
+      gain.gain.setValueAtTime(1, start + left - fade);
+      gain.gain.linearRampToValueAtTime(0, start + left);
+      source.start(start, (this.audioBuffer ? musicStart : 0) + from, left);
       this.source = source;
-      this.audioOrigin = start;
+      this.audioOrigin = start - from; // edit time 0 is `from` seconds before the start
     }
-    this.perfOrigin = performance.now() / 1000 + lead;
+    this.perfOrigin = performance.now() / 1000 + lead - from;
     this.playing = true;
     this.onStateChange?.(true);
     this.raf = requestAnimationFrame(this._tick);
@@ -205,7 +212,12 @@ export class Engine {
 
   stop() {
     this._stopPlayback();
-    if (this.playing) { this.playing = false; this.onStateChange?.(false); }
+    if (this.playing) {
+      this.playing = false;
+      // Remember where it paused: the next play continues from here, and redraws match the frame.
+      if (!this.recording && this.lastT != null) this.stillTime = this.lastT;
+      this.onStateChange?.(false);
+    }
   }
 
   /** Edit time of the audio being heard right now (not just processed). */
@@ -390,10 +402,23 @@ export class Engine {
   }
 
   _renderAt(t) {
+    this.lastT = t;
     const i = segmentIndexAt(this.plan, t);
     if (i !== this.segIndex) this._enterSegment(i, t, true);
-    if (this.current && this.current.paused && this.playing && this.time >= 0) {
-      this.current.play().catch(() => {});
+    const el = this.current;
+    if (el && !el.photo) {
+      // Never play past the shot's footage (e.g. a trimmed clip slowed down less than asked,
+      // since browsers can't play slower than 0.5×): hold its last frame instead.
+      const seg = this.plan.segments[i];
+      const endAt = seg.sourceStart + seg.sourceDuration;
+      if (el.currentTime >= endAt - 0.02) {
+        if (!el.paused) el.pause();
+        if (el.currentTime > endAt + 0.05) { try { el.currentTime = Math.max(seg.sourceStart, endAt - 0.03); } catch {} }
+      } else if (el.paused && this.playing && this.time >= 0) {
+        el.play().catch(() => {});
+      }
+    } else if (el && el.paused && this.playing && this.time >= 0) {
+      el.play().catch(() => {});
     }
     this._captureVideo(this.current);
     this._composite(t);
