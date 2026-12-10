@@ -12,19 +12,21 @@ no accounts, no cost. Your videos never leave your phone: all editing happens on
 **Clips → Sound → Quote → Preview → Export**
 
 - 🔎 **Any song:** search millions of songs by name or artist as you type: full-length songs from Audius, plus 30-second previews of everything else, with your recently used songs one tap away (free 30-second previews, looped on the beat to fill 45s edits), import any audio file, or take the sound from any video (saved TikToks/Reels, screen recordings)
-- 🎵 Finds the beat of your song (to within a couple of milliseconds) and cuts your clips right on it; the first export measures your phone's recording delay once so cuts land on the beat in the saved video (it also picks the most energetic part, or drag along the song's energy wave to choose your own start, snapped to a downbeat)
+- 🎵 Finds the beat of your song (to within a couple of milliseconds) and cuts your clips right on it, on the bar (beats 1 and 3), with a cut exactly on the drop. On iOS 26 and newer every frame is rendered for its exact moment, so cuts land within half a frame of the beat in the saved video; on older iPhones the first export measures your phone's recording delay once instead. It starts the song a few seconds before the drop so the payoff comes early (or drag along the song's energy wave to choose your own start, snapped to a downbeat)
+- 🌀 Real transitions that move with the music: whip pans, push-ins, spins, flashes on the drop, soft dissolves in quiet parts and the odd glitch accent, with motion blur. **Smart** (mostly crisp cuts, accents on phrases), **Smooth** (a move on every cut), **Soft** (dissolves) or **Cuts only**
 - ✂️ **Auto** cut speed (faster cuts when the song gets loud, slower in quiet parts) or Chill / Steady / Hype, 15 / 30 / 45 second edits that loop cleanly, shuffled or in the order you added them
 - 📷 Mix in photos for a photo dump: each one slowly zooms while it's on screen
 - 💥 Beat effects: zoom punch on every cut, flash or shake on the drop
 - 🎨 Filters: Vivid, Golden hour, Cool, Film, Moody, B&W
-- 🪄 One-tap vibes (Clean, Hype, Aesthetic, Golden hour, Moody, Vintage) set the cut speed, effect, filter and text style together
+- 🪄 One-tap vibes (Clean, Hype, Aesthetic, Golden hour, Moody, Vintage) set the cut speed, transitions, effect, filter and text style together
 - 💬 78 built-in quotes (now with Confidence and POV), viral templates (POV:, me when…, nobody: / me:…), write your own, ★ save favourites, or get free **AI ideas** (Cloudflare Workers AI)
 - 🥁 Two-part quotes: the punchline pops up on the song's real drop (the biggest jump in energy); or reveal the text word by word or line by line on the beat
 - 🔤 TikTok-style text: outline / shadow / boxed, 4 fonts, colours, size, and drag it anywhere (safe-zone guides keep it clear of TikTok's buttons); long text shrinks to fit and long words wrap, so nothing gets cut off
 - 🔇 "No sound" mode: cut to a tempo (tap along), then add a trending sound inside TikTok
 - 🔕 Export without the song, then add the full official sound in TikTok or Reels (the cuts follow its beat)
 - ✨ Updates itself: when a new version is out, tap **Update now** and stylr reopens where you were, with your edit
-- 📲 Exports a 1080×1920 (or 720p) video → **Save Video** to Photos or share straight to TikTok/Instagram
+- 📲 Exports a 1080×1920 video (high bitrate, or 1080p at 60 fps for the smoothest motion, or a lighter 720p) → **Save Video** to Photos or share straight to TikTok/Instagram
+- ⚡ Opens instantly and works offline: the whole app is saved on your phone on the first visit, so reopening it doesn't wait for the network
 - #️⃣ Ready-to-paste caption + hashtags after export (AI-written, with a varied offline fallback, and a 🎵 song credit when you used a searched song); tap to copy
 - 💾 Your edit autosaves on the phone: close the app and pick up where you left off
 - 🥁 Beat feels off? Fix it in one tap: ½ speed, 2× speed, shift half a beat, or move the “1” of the bar
@@ -63,6 +65,10 @@ node scripts/build-embedded.mjs
 cd .deploy && npx wrangler pages deploy public --project-name stylr-app --branch claude/epic-hypatia-czghxv
 ```
 
+The build minifies JavaScript and CSS when esbuild can be found (`npm i esbuild`, or point
+the `ESBUILD` environment variable at a copy, such as the one inside wrangler's
+`node_modules`). Without it the files ship as written.
+
 ### Or host your own copy from your iPhone (about 5 minutes, free)
 
 1. In Safari, go to **dash.cloudflare.com** and create a free account.
@@ -98,8 +104,8 @@ stylr shows quotes from its built-in library instead.
 5. **Preview:** tap to play or pause (it carries on where it stopped), drag along the bar
    under the video to jump to any moment, drag the text to move it. The tabs change cuts & effects, text
    style, the song's start point, and export quality. **Remix** re-cuts the same clips a new way.
-6. **Export:** keep stylr open on screen while it renders (it records in real time, so a
-   15s edit takes about 15s). Then tap **Save to Photos / Share**, and copy a caption.
+6. **Export:** keep stylr open on screen while it renders (it plays the edit in real time,
+   so a 15s edit takes about 15s). Then tap **Save to Photos / Share**, and copy a caption.
 
 ## Good to know
 
@@ -112,9 +118,12 @@ stylr shows quotes from its built-in library instead.
 - **Videos won't import?** stylr tries three ways to load each clip (some iOS versions are
   picky about this), so most iPhone videos work. If one still fails, save it to Photos first
   or re-record it with the Camera app.
-- **Cuts feel early or late in the saved video?** The first export measures your phone's
-  recording delay. If you changed phones or iOS, tap **More → Re-tune beat sync** and the
-  next export measures it again.
+- **Cuts feel early or late in the saved video?** On iOS 26 and newer, exports are
+  frame-exact, so this shouldn't happen. On older versions the first export measures your
+  phone's recording delay. If you changed phones or iOS, tap **More → Re-tune beat sync**
+  and the next export starts fresh.
+- **60 fps:** if your phone can't render 60 fps in time, stylr tells you and saves that
+  video (and later ones) at 30 fps. Re-tune beat sync lets it try 60 again.
 - Works best in **Safari on iOS 16 or newer**.
 - Very long or 4K/HDR clips work, but short 1080p clips import faster.
 
@@ -127,16 +136,20 @@ web/                 The app (plain HTML/CSS/JavaScript, no build step)
   js/app.js          Screens, state, import/export
   js/beat.js         Beat & tempo detection
   js/planner.js      Beat-synced edit planner
-  js/engine.js       Plays the edit on a canvas and records it (MediaRecorder)
+  js/engine.js       Plays the edit on a canvas; renders exports frame by frame (or records it)
+  js/exporter.js     Frame-exact MP4 export with WebCodecs (loaded on demand)
+  js/transitions.js  Music-aware transitions (whip, zoom, spin, flash, dissolve, glitch)
   js/media.js        Reliable video loading on iPhone (blob URL → service worker → srcObject)
   js/probe.js        Reads duration/size from MP4/MOV headers
   js/audio.js        Loops short songs on whole bars
   js/music.js        Song search + previews
   js/text.js         Quote text rendering and animation
   js/fx.js           Beat effects (zoom / flash / shake)
+  js/looks.js        Colour filters
   js/drafts.js       Autosave (IndexedDB) and saved quotes
   js/quotes.js       Quote library, AI ideas and captions
   quotes.json        Built-in quotes
+  vendor/mediabunny.js  MP4 muxer (Mediabunny, MPL-2.0; licence alongside)
   sw.js, manifest    Home Screen app, offline support, /media/ range server for clips
 functions/api/quotes.js   Free AI quote ideas (Cloudflare Workers AI)
 functions/api/caption.js  Free AI captions + hashtags
@@ -146,4 +159,5 @@ scripts/build-embedded.mjs  Self-contained deploy build (see "Updating it")
 wrangler.toml        Cloudflare Pages settings
 tests/               Automated tests (node --test tests/*.test.mjs)
 docs/PLAN.md         Product plan & roadmap
+docs/quality-roadmap.md  Research: what makes edits better, what's shipped, what's next
 ```

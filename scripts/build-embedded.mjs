@@ -50,11 +50,26 @@ writeFileSync(
   readFileSync(join(root, 'wrangler.toml'), 'utf8').replace(/pages_build_output_dir\s*=.*/, 'pages_build_output_dir = "./public"'),
 );
 
+// Smaller downloads: JavaScript and CSS are minified when esbuild is available (set ESBUILD to its
+// path, e.g. the copy inside wrangler's node_modules). Without it the files ship as written.
+const esbuild = await import(process.env.ESBUILD || 'esbuild').then((m) => m.default ?? m).catch(() => null);
+let saved = 0;
+async function minified(path, bytes) {
+  const ext = extname(path);
+  if (!esbuild || !['.js', '.mjs', '.css'].includes(ext) || path.includes('/vendor/')) return bytes;
+  const { code } = await esbuild.transform(bytes.toString('utf8'), {
+    loader: ext === '.css' ? 'css' : 'js', minify: true, format: ext === '.css' ? undefined : 'esm', target: ['safari15'], legalComments: 'none',
+  });
+  const out = Buffer.from(code);
+  saved += bytes.length - out.length;
+  return out;
+}
+
 const assets = {};
 for (const path of walk(web)) {
   const name = '/' + relative(web, path).split('\\').join('/');
   if (name === '/_headers' || name === '/_redirects') continue;
-  const bytes = readFileSync(path);
+  const bytes = await minified(path, readFileSync(path));
   assets[name] = {
     type: TYPES[extname(path)] || 'application/octet-stream',
     etag: '"' + createHash('sha256').update(bytes).digest('hex').slice(0, 20) + '"',
@@ -105,4 +120,4 @@ export async function onRequest({ request }) {
 `;
 writeFileSync(join(out, 'functions', '[[path]].js'), handler);
 
-console.log(`Built .deploy/ with ${Object.keys(assets).length} embedded files.`);
+console.log(`Built .deploy/ with ${Object.keys(assets).length} embedded files${esbuild ? `, minified (${Math.round(saved / 1024)} KB smaller)` : ''}.`);

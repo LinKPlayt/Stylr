@@ -14,6 +14,22 @@
   <link rel="icon" href="icons/icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
+  <!-- Fetch every module at once instead of discovering them import by import. -->
+  <link rel="modulepreload" href="js/app.js">
+  <link rel="modulepreload" href="js/engine.js">
+  <link rel="modulepreload" href="js/planner.js">
+  <link rel="modulepreload" href="js/beat.js">
+  <link rel="modulepreload" href="js/audio.js">
+  <link rel="modulepreload" href="js/media.js">
+  <link rel="modulepreload" href="js/probe.js">
+  <link rel="modulepreload" href="js/music.js">
+  <link rel="modulepreload" href="js/quotes.js">
+  <link rel="modulepreload" href="js/text.js">
+  <link rel="modulepreload" href="js/fx.js">
+  <link rel="modulepreload" href="js/looks.js">
+  <link rel="modulepreload" href="js/transitions.js">
+  <link rel="modulepreload" href="js/drafts.js">
+  <link rel="modulepreload" href="js/version.js">
 </head>
 <body>
   <div id="app">
@@ -176,7 +192,8 @@
               <button data-value="steady">Steady</button>
               <button data-value="hype">Hype</button>
             </div>
-            <div class="selects three">
+            <div class="selects">
+              <label><span>Transitions</span><select data-setting="transitions"></select></label>
               <label><span>Beat effect</span><select data-setting="fx"></select></label>
               <label><span>Filter</span><select data-setting="look"></select></label>
               <label><span>Clip order</span><select data-setting="order"></select></label>

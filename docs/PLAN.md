@@ -83,9 +83,14 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 - [ ] Onboarding with sample clips so new users can try it in 10 seconds
 - [x] Export quality option (720p for older phones)
 
-### Phase 2: Smart editing
+### Phase 2: Smart editing (research and detail: [quality-roadmap.md](quality-roadmap.md))
 - [x] Beat effects: zoom punch, flash, shake (speed ramps still to do)
-- [ ] Faster cuts in the chorus, slower in verses (energy-matched pacing)
+- [x] Faster cuts in the chorus, slower in verses (energy-matched pacing)
+- [x] Music-aware transitions (whip, push-in, spin, flash, dissolve, glitch)
+- [x] Cuts on the bar, always a cut on the drop, start a few seconds before the drop
+- [x] Frame-exact export (WebCodecs, iOS 26+): cuts within half a frame of the beat; 1080p 60 fps
+- [x] Instant, offline app shell (cache-first service worker, preloaded and minified modules)
+- [ ] Neural beat/downbeat tracking (Beat This! small, on-device), pending approval to bundle the model
 - [ ] Best-moment picker: skip blurry/dark/static parts of clips (on-device frame analysis)
 - [ ] Keep the face centered when cropping landscape clips (on-device face detection)
 - [ ] Optional: mix the clips' original audio (voice) under the music

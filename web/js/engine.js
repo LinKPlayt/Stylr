@@ -5,6 +5,7 @@ import { applyLook } from './looks.js';
 import { kenBurns, settle } from './media.js';
 import { segmentIndexAt } from './planner.js';
 import { CANVAS_W, drawOverlay, drawSafeZones } from './text.js';
+import { NEEDS_OTHER, drawShots, transitionAt } from './transitions.js';
 
 let audioCtx = null;
 
@@ -71,6 +72,10 @@ export class Engine {
     this.ctx = canvas.getContext('2d');
     this.frameCanvas = document.createElement('canvas'); // last good video frame
     this.frameCtx = this.frameCanvas.getContext('2d');
+    // The shot on the other side of a cut (its first or last frame), for blend transitions.
+    this.otherCanvas = document.createElement('canvas');
+    this.otherCtx = this.otherCanvas.getContext('2d');
+    this.otherValid = null; // { index, side: 'pre' | 'post' }
     this.plan = null;
     this.overlay = null;
     this.fx = 'none';
@@ -91,9 +96,9 @@ export class Engine {
   setResolution(width) {
     if (this.canvas.width === width) return;
     const height = Math.round((width * 16) / 9);
-    for (const c of [this.canvas, this.frameCanvas]) { c.width = width; c.height = height; }
-    this.frameCtx.fillStyle = '#000';
-    this.frameCtx.fillRect(0, 0, width, height);
+    for (const c of [this.canvas, this.frameCanvas, this.otherCanvas]) { c.width = width; c.height = height; }
+    for (const g of [this.frameCtx, this.otherCtx]) { g.fillStyle = '#000'; g.fillRect(0, 0, width, height); }
+    this.otherValid = null;
   }
 
   /** @param {{plan, clips, audioBuffer, clickBuffer, overlay, animation, pulseTimes, fx}} edit */
@@ -102,7 +107,9 @@ export class Engine {
     Object.assign(this, edit);
     this.stillTime = 0; // a new edit starts from the top
     this.lastT = null;
-    this.cutTimes = edit.plan.segments.map((s) => s.timelineStart).filter((t) => t > 0);
+    // Beat effects (zoom punch, shake) only on plain cuts: a transition is its own effect.
+    this.cutTimes = edit.plan.segments.filter((s) => s.timelineStart > 0 && !s.transition).map((s) => s.timelineStart);
+    this.otherValid = null;
     const byId = new Map(edit.clips.map((c) => [c.id, c]));
     const uses = new Map();
     // Each segment gets a <video> element. A clip used back-to-back alternates between two
@@ -184,7 +191,8 @@ export class Engine {
 
     const ctx = audioContext();
     // Exports only ever contain the song; the metronome is a preview aid.
-    const buffer = this.audioBuffer ?? (this.recording ? null : this.clickBuffer);
+    // Exact exports mix the song separately, so nothing plays out loud while they render.
+    const buffer = this.exact ? null : this.audioBuffer ?? (this.recording ? null : this.clickBuffer);
     this.useAudioClock = Boolean(buffer) && ctx.state === 'running';
     if (buffer) {
       const source = ctx.createBufferSource();
@@ -243,18 +251,18 @@ export class Engine {
   }
 
   /** Renders the whole edit once in real time and returns the recorded video. */
-  async record({ onProgress } = {}) {
+  async record({ onProgress, fps = 30, bitrate = 10_000_000 } = {}) {
     if (!this.plan) throw new Error('Nothing to export yet.');
     const mimeType = pickRecordingType();
     if (mimeType === null || !this.canvas.captureStream) {
       throw new Error('This browser can’t record video. Update iOS to 14.5 or newer and use Safari.');
     }
-    const stream = this.canvas.captureStream(30);
+    const stream = this.canvas.captureStream(fps);
     if (this.audioBuffer && this.exportAudio !== 'none') {
       this.recordDestination = audioContext().createMediaStreamDestination();
       for (const track of this.recordDestination.stream.getAudioTracks()) stream.addTrack(track);
     }
-    const options = { videoBitsPerSecond: 10_000_000, audioBitsPerSecond: 192_000 };
+    const options = { videoBitsPerSecond: bitrate, audioBitsPerSecond: 192_000 };
     if (mimeType) options.mimeType = mimeType;
     const recorder = new MediaRecorder(stream, options);
     const chunks = [];
@@ -276,6 +284,46 @@ export class Engine {
     if (this.cancelled) throw new Error('Export was interrupted. Keep stylr open on screen while it renders.');
     const type = recorder.mimeType || mimeType || 'video/mp4';
     return new Blob(chunks, { type: type.split(';')[0] });
+  }
+
+  /**
+   * Renders the edit frame by frame for an exact export: frame k is drawn for the middle of the
+   * time it's on screen ((k + ½) / fps) and handed to `addFrame` stamped k / fps, so a cut shows
+   * up within half a frame of its beat. The videos play in real time (the only way iPhones decode
+   * them smoothly), so this takes as long as the edit.
+   * @param {{fps: number, addFrame: (timestamp: number, duration: number) => void, onProgress?: (f: number) => void}} options
+   */
+  recordExact({ fps, addFrame, onProgress }) {
+    if (!this.plan) return Promise.reject(new Error('Nothing to export yet.'));
+    return new Promise((resolve, reject) => {
+      this.exact = { fps, addFrame, next: 0, total: Math.max(1, Math.round(this.plan.duration * fps)), resolve, reject };
+      this.onProgress = onProgress;
+      this.cancelled = false;
+      this.recording = true;
+      this.play({ loop: false });
+    }).finally(() => {
+      this.exact = null;
+      this.recording = false;
+      this.onProgress = null;
+    });
+  }
+
+  /** Emits every exact-export frame that's due by time t. */
+  _exactFrames(t) {
+    const x = this.exact;
+    const { duration } = this.plan;
+    while (x.next < x.total && x.next / x.fps <= t) {
+      const k = x.next++;
+      this._renderAt(Math.min(duration - 0.001, (k + 0.5) / x.fps));
+      x.addFrame(k / x.fps, 1 / x.fps);
+    }
+    this.onProgress?.(x.next / x.total);
+    if (x.next >= x.total) {
+      this.stop();
+      x.resolve();
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -359,7 +407,15 @@ export class Engine {
     }
   }
 
-  cancelRecording() {
+  /** Stops an export in progress. An exact export rejects with `error` (or "interrupted"). */
+  cancelRecording(error) {
+    if (this.exact) {
+      this.cancelled = true;
+      const { reject } = this.exact;
+      this.stop();
+      reject(error ?? new Error('Export was interrupted. Keep stylr open on screen while it renders.'));
+      return;
+    }
     if (!this.recorder) return;
     this.cancelled = true;
     this._finishRecording();
@@ -379,6 +435,11 @@ export class Engine {
     const { duration } = this.plan;
 
     if (this.recorder && this.recorder.state === 'inactive' && t >= 0) this.recorder.start();
+    if (this.exact) {
+      if (t >= 0 && this._exactFrames(t)) return;
+      this.raf = requestAnimationFrame(this._tick);
+      return;
+    }
 
     if (t >= duration) {
       if (this.loop) { this.play({ loop: true }); return; }
@@ -430,6 +491,16 @@ export class Engine {
   _enterSegment(i, t, play) {
     const seg = this.plan.segments[i];
     const el = this.segmentVideos[i];
+    const tr = seg.transition;
+    if (tr && NEEDS_OTHER.has(tr.type) && i === this.segIndex + 1 && t - seg.timelineStart < tr.duration * (1 - tr.pre)) {
+      // Blend across the cut: keep the old shot's last frame, start from the new shot's first
+      // frame (already captured before the cut) until its video catches up.
+      const pre = this.otherValid?.index === i && this.otherValid.side === 'pre';
+      [this.frameCanvas, this.otherCanvas] = [this.otherCanvas, this.frameCanvas];
+      [this.frameCtx, this.otherCtx] = [this.otherCtx, this.frameCtx];
+      this.otherValid = { index: i, side: 'post' };
+      if (!pre) this.frameCtx.drawImage(this.otherCanvas, 0, 0); // no first frame yet: start from the old one
+    }
     if (this.current && this.current !== el) this.current.pause();
     const rate = seg.sourceDuration / seg.timelineDuration;
     const expected = seg.sourceStart + (t - seg.timelineStart) * rate;
@@ -448,10 +519,9 @@ export class Engine {
   }
 
   /** Copies the current video frame (cropped to fill 9:16) into the frame buffer. */
-  _captureVideo(el) {
-    if (!el || el.readyState < 2 || !el.videoWidth) return; // keep the last good frame
-    const { width: W, height: H } = this.frameCanvas;
-    const ctx = this.frameCtx;
+  _captureVideo(el, canvas = this.frameCanvas, ctx = this.frameCtx) {
+    if (!el || el.readyState < 2 || !el.videoWidth) return false; // keep the last good frame
+    const { width: W, height: H } = canvas;
     let draw;
     if (el.photo) {
       // Photos are already 9:16; zoom in slowly while they're on screen.
@@ -468,7 +538,24 @@ export class Engine {
     try {
       draw();
       applyLook(ctx, W, H, this.look, draw);
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The transition at t, if it can be drawn (blends need the other shot's frame). */
+  _transitionAt(t) {
+    if (!this.plan) return null;
+    const tr = transitionAt(this.plan.segments, t, segmentIndexAt(this.plan, t));
+    if (!tr || !NEEDS_OTHER.has(tr.type)) return tr;
+    const side = tr.u < 0 ? 'pre' : 'post';
+    if (side === 'pre' && this.otherValid?.index !== tr.index) {
+      // Before the cut: the incoming shot's first frame (its video waits, pre-seeked).
+      const el = this.segmentVideos[tr.index];
+      if (el && !el.seeking && this._captureVideo(el, this.otherCanvas, this.otherCtx)) this.otherValid = { index: tr.index, side };
+    }
+    return this.otherValid?.index === tr.index && this.otherValid.side === side ? tr : null;
   }
 
   _composite(t) {
@@ -482,8 +569,8 @@ export class Engine {
       ctx.fillRect(0, 0, W, H);
       ctx.setTransform(fx.scale, 0, 0, fx.scale, W / 2 - (W / 2) * fx.scale + fx.dx * k, H / 2 - (H / 2) * fx.scale + fx.dy * k);
     }
-    ctx.drawImage(this.frameCanvas, 0, 0);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    drawShots(ctx, W, H, this.frameCanvas, this.otherCanvas, this._transitionAt(t), t);
+    if (fx.scale !== 1 || fx.dx || fx.dy) ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (fx.flash > 0) {
       ctx.fillStyle = `rgba(255,255,255,${fx.flash})`;
       ctx.fillRect(0, 0, W, H);

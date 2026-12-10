@@ -80,20 +80,44 @@ export function downbeatTimes(analysis) {
   return out;
 }
 
-/** The downbeat whose following `length` seconds are the most energetic (chorus / drop). */
+/**
+ * Where the edit should start in the song: a downbeat that gives a short build-up, then the drop
+ * (the biggest jump in energy) about 2.5–5 seconds in, so the edit hits while people are still
+ * deciding whether to scroll, and stays energetic after. Songs without a clear drop fall back
+ * to the most energetic stretch.
+ */
 export function bestStart(analysis, length) {
-  const { beatTimes, beatStrengths, downbeatPhase, duration } = analysis;
+  const { beatTimes, beatStrengths = [], downbeatPhase, duration } = analysis;
   const downs = downbeatTimes(analysis);
+  const strength = (j) => beatStrengths[j] ?? 1;
+  const values = beatTimes.map((_, j) => strength(j));
+  const lo = Math.min(...values), range = Math.max(...values) - lo;
+  const norm = (v) => (range > 0.05 ? (v - lo) / range : 0);
+  const mean = (from, to) => {
+    let sum = 0, n = 0;
+    for (let j = Math.max(0, from); j < Math.min(beatTimes.length, to); j++) { sum += strength(j); n++; }
+    return n ? sum / n : 0;
+  };
+  const ideal = Math.min(5, Math.max(2.5, length * 0.25));
   let best = { start: downs[0] ?? 0, score: -Infinity };
   for (let i = Math.max(0, downbeatPhase); i < beatTimes.length; i += 4) {
     const start = beatTimes[i];
     if (start + length > duration + 0.01) break;
-    let sum = 0, count = 0;
-    for (let j = i; j < beatTimes.length && beatTimes[j] < start + length; j++) {
-      sum += beatStrengths[j] ?? 1;
-      count++;
+    let end = i;
+    while (end < beatTimes.length && beatTimes[end] < start + length) end++;
+    let score = norm(mean(i, end));
+    if (range > 0.05) {
+      // A drop inside the opening part of the edit, best near `ideal` seconds in.
+      let bonus = 0;
+      for (let d = i + 4; d < end; d += 4) {
+        const at = beatTimes[d] - start;
+        if (at < 2 || at > length * 0.45) continue;
+        const jump = norm(mean(d, d + 4)) - norm(mean(d - 4, d));
+        const closeness = Math.max(0, 1 - Math.abs(at - ideal) / ideal);
+        if (jump > 0.15) bonus = Math.max(bonus, 1.2 * jump * closeness);
+      }
+      score += bonus;
     }
-    const score = count ? sum / count : 0;
     if (score > best.score + 1e-9) best = { start, score };
   }
   return best.start;

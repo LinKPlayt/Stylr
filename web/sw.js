@@ -1,22 +1,28 @@
-// Offline support (network-first, so updates show up right away) and a /media/ route that
-// serves imported videos with proper byte-range responses. iOS Safari sometimes stalls on
-// blob: URLs for video; a normal same-origin URL with range support plays reliably.
-const CACHE = 'stylr-v10';
+// Offline support and instant start-up: every file of this version is downloaded fresh when the
+// worker installs, then served straight from the phone (no network wait on open). A new version
+// installs in the background and takes over when the app asks (Update now), so a running app
+// never mixes files from two versions.
+// Also a /media/ route that serves imported videos with proper byte-range responses: iOS Safari
+// sometimes stalls on blob: URLs for video; a same-origin URL with range support plays reliably.
+const CACHE = 'stylr-v12';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'quotes.json',
-  'js/app.js', 'js/audio.js', 'js/beat.js', 'js/drafts.js', 'js/engine.js', 'js/fx.js', 'js/looks.js', 'js/music.js',
-  'js/media.js', 'js/planner.js', 'js/probe.js', 'js/quotes.js', 'js/text.js', 'js/version.js',
+  'js/app.js', 'js/audio.js', 'js/beat.js', 'js/drafts.js', 'js/engine.js', 'js/exporter.js', 'js/fx.js', 'js/looks.js', 'js/music.js',
+  'js/media.js', 'js/planner.js', 'js/probe.js', 'js/quotes.js', 'js/text.js', 'js/transitions.js', 'js/version.js',
+  'vendor/mediabunny.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser's HTTP cache, so this version's files really are this version's.
+  // If any file fails, the install fails and the current version keeps running (tried again later).
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('stylr-') && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -81,6 +87,24 @@ async function serveMedia(request, id) {
   });
 }
 
+async function fromCache(request) {
+  const cache = await caches.open(CACHE);
+  const navigate = request.mode === 'navigate';
+  const hit = navigate
+    ? (await cache.match('index.html')) ?? (await cache.match('./'))
+    : await cache.match(request);
+  if (hit) return hit;
+  try {
+    const response = await fetch(request);
+    if (response.ok && !navigate) cache.put(request, response.clone()).catch(() => {});
+    return response;
+  } catch (error) {
+    const fallback = navigate ? await cache.match('index.html') : null;
+    if (fallback) return fallback;
+    throw error;
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
@@ -89,16 +113,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   // The API and the update check always go to the network (and never fill the cache).
-  if (url.pathname.startsWith('/api/') || url.pathname.endsWith('/version.json')) return;
-  event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(event.request, copy));
-        }
-        return response;
-      })
-      .catch(() => caches.match(event.request).then((hit) => hit || caches.match('index.html'))),
-  );
+  if (url.pathname.startsWith('/api/') || url.pathname.endsWith('/version.json') || url.pathname.endsWith('/sw.js')) return;
+  event.respondWith(fromCache(event.request));
 });

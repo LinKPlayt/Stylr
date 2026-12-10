@@ -51,8 +51,16 @@ test('FFT puts a cosine in the right bins', () => {
   assert.ok(Math.abs(re[5]) + Math.abs(im[5]) < 1e-9);
 });
 
-test('best start prefers the loudest section', () => {
+test('best start: a short build-up, then the drop a few seconds in', () => {
   const a = gridAnalysis(120, 60);
   a.beatStrengths = a.beatTimes.map((t) => (t >= 30 && t < 45 ? 1 : 0.2));
-  assert.equal(bestStart(a, 15), 30);
+  const start = bestStart(a, 15);
+  assert.ok(30 - start >= 2.5 && 30 - start <= 5, `drop ${30 - start}s in`);
+  assert.equal(start % 2, 0); // on a downbeat (2s bars at 120 BPM)
+});
+
+test('best start: no clear drop → the most energetic stretch', () => {
+  const a = gridAnalysis(120, 60);
+  a.beatStrengths = a.beatTimes.map((t) => 0.2 + (0.8 * t) / 60); // a slow build, no sudden drop
+  assert.equal(bestStart(a, 15), 44); // the loudest stretch that fits
 });

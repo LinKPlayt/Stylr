@@ -149,3 +149,28 @@ test('a trimmed clip only uses the part you kept', () => {
     assert.ok(s.sourceStart >= 5 - 1e-9 && s.sourceStart + s.sourceDuration <= 5.4 + 1e-9);
   }
 });
+
+test('cuts stay on the bar when the pace changes mid-bar', () => {
+  // Loud (1-beat cuts) until 9.5s, then quiet (4-beat cuts): quiet cuts must land on the "1".
+  const a = gridAnalysis(120, 60);
+  const analysis = { ...a, beatStrengths: a.beatTimes.map((t) => (t < 9.5 ? 1 : 0.2)), isGrid: false };
+  const p = makePlan({ clips, analysis, targetLength: 30, beatsPerCut: 'auto', seed: 2, musicStart: 0 });
+  const quiet = p.segments.map((s) => s.timelineStart).filter((t) => t >= 12 && t < 28);
+  assert.ok(quiet.length >= 3);
+  for (const t of quiet) assert.ok(Math.abs(t / 2 - Math.round(t / 2)) < 1e-6, `cut at ${t} is not on a downbeat`);
+});
+
+test('steady (2-beat) cuts land on beats 1 and 3', () => {
+  const p = makePlan({ clips, analysis: { ...gridAnalysis(120, 60), downbeatPhase: 1 }, targetLength: 15, beatsPerCut: 2, seed: 4, musicStart: 0.5 });
+  // downbeats at 0.5, 2.5, …: relative to the start, bars begin at 0, 2, 4 → cuts on whole seconds
+  for (const s of p.segments.slice(1)) assert.ok(Math.abs(s.timelineStart - Math.round(s.timelineStart)) < 1e-6, `${s.timelineStart}`);
+});
+
+test('there is always a cut exactly on the drop', () => {
+  for (const pace of ['auto', 4, 2, 1]) {
+    for (let seed = 1; seed <= 5; seed++) {
+      const p = makePlan({ clips, analysis: dropSong(), targetLength: 15, beatsPerCut: pace, seed, musicStart: 0 });
+      assert.ok(p.segments.some((s) => Math.abs(s.timelineStart - p.revealTime) < 1e-9), `pace ${pace} seed ${seed}`);
+    }
+  }
+});

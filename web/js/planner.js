@@ -1,6 +1,7 @@
 // Turns clips + beats into a beat-synced edit. Pure and deterministic: the same seed always
 // produces the same edit, so "Remix" just picks a new seed.
 import { bestStart, downbeatTimes } from './beat.js';
+import { chooseTransitions } from './transitions.js';
 
 export const PACES = {
   auto: { label: 'Auto', beatsPerCut: 'auto' }, // follows the song's energy
@@ -34,7 +35,7 @@ function shuffled(list, random) {
  * @param {{clips: {id: string, duration: number, photo?: boolean, start?: number, end?: number}[], analysis: object, targetLength: number,
  *          beatsPerCut: number, seed: number, musicStart?: number, ordered?: boolean}} input
  */
-export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, musicStart, ordered = false, minimumShot = 0.35, maxStretch = 2 }) {
+export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, musicStart, ordered = false, minimumShot = 0.35, maxStretch = 2, transitions = 'cuts' }) {
   // A trimmed clip only offers the part you kept (start..end).
   const span = (c) => Math.max(0, Math.min(c.duration, c.end ?? c.duration) - Math.max(0, c.start ?? 0));
   const usable = clips.filter((c) => span(c) > 0.1);
@@ -60,11 +61,18 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
   const lastBeat = [...beats].reverse().find((t) => t <= length + 1e-6) ?? length;
   const duration = lastBeat >= length - 1.5 && lastBeat > 1 ? lastBeat : length;
 
-  // 3. Cut points. The opening shot is held longer so the quote can land.
+  // 3. Cut points. The opening shot is held longer so the quote can land. Cuts stay on the bar:
+  // every 2 beats means beats 1 and 3, every 4 means the "1", even when the pace changes.
   const stepAt = beatsPerCut === 'auto' ? energySteps(strengths) : () => beatsPerCut;
   const openingHold = beatsPerCut === 'auto' ? 4 : Math.max(beatsPerCut, Math.min(beatsPerCut * 2, 4));
+  const barPos = barPositions(beats, downs);
+  const onGrid = (i) => { const step = Math.min(4, stepAt(i)); return step <= 1 || barPos[i] % step === 0; };
+  // The drop gets a cut of its own, exactly on it (the punchline appears there too).
+  const revealTime = dropTime(beats, strengths, downs, duration);
   const cuts = [0];
   for (let i = openingHold; i < beats.length; ) {
+    while (i < beats.length && !onGrid(i)) i++;
+    if (i >= beats.length) break;
     const t = beats[i];
     if (t >= duration - minimumShot) break;
     if (t - cuts[cuts.length - 1] >= minimumShot) {
@@ -73,6 +81,11 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
     } else {
       i += 1;
     }
+  }
+  if (revealTime != null && revealTime >= minimumShot * 2 && revealTime <= duration - minimumShot) {
+    const kept = cuts.filter((t) => t === 0 || Math.abs(t - revealTime) >= minimumShot);
+    if (!kept.some((t) => Math.abs(t - revealTime) < 1e-6)) kept.push(revealTime);
+    cuts.splice(0, cuts.length, ...kept.sort((a, b) => a - b));
   }
   const bounds = [...cuts, duration];
 
@@ -128,10 +141,18 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
     segments.push({ clipId: clip.id, sourceStart, sourceDuration, timelineStart, timelineDuration });
   }
 
-  // 5. Two-part quotes reveal their punchline on the beat drop: the downbeat where the song
-  // gets loudest compared with the bar before it. Flat songs (or no song) fall back to the
-  // first downbeat after ~35% of the edit.
-  const revealTime = dropTime(beats, strengths, downs, duration);
+  // 5. Two-part quotes reveal their punchline on the beat drop (found in step 3): the downbeat
+  // where the song gets loudest compared with the bar before it. Flat songs (or no song) fall
+  // back to the first downbeat after ~35% of the edit.
+
+  // 6. Transitions between shots (own random stream: changing them never reshuffles the clips).
+  const gaps = beats.slice(1).map((t, i) => t - beats[i]).filter((g) => g > 0.15).sort((x, y) => x - y);
+  const period = gaps.length ? gaps[gaps.length >> 1] : 0.5;
+  const picked = chooseTransitions(segments, {
+    beats, strengths, downs: downs.filter((t) => t < duration), revealTime, period,
+    mode: transitions, random: seededRandom((seed ^ 0x5bd1e995) >>> 0),
+  });
+  segments.forEach((s, i) => { s.transition = picked[i]; });
 
   return {
     segments,
@@ -140,6 +161,7 @@ export function makePlan({ clips, analysis, targetLength, beatsPerCut, seed, mus
     beatTimes: beats.filter((t) => t <= duration + 1e-6),
     downbeatTimes: downs.filter((t) => t < duration),
     revealTime,
+    period,
   };
 }
 
@@ -160,8 +182,23 @@ export function energySteps(strengths) {
   };
 }
 
+/** Where each beat sits in its bar (0 = the "1"), from the downbeats (4 beats to a bar). */
+export function barPositions(beats, downs) {
+  const isDown = beats.map((t) => downs.some((d) => Math.abs(d - t) < 0.03));
+  const first = isDown.indexOf(true);
+  if (first < 0) return beats.map((_, i) => i % 4);
+  let last = first;
+  return beats.map((_, i) => {
+    if (i < first) return (4 - ((first - i) % 4)) % 4;
+    if (isDown[i]) last = i;
+    return (i - last) % 4;
+  });
+}
+
 export function dropTime(beats, strengths, downs, duration) {
-  const earliest = Math.max(2, duration * 0.25);
+  // Early enough to catch a drop a few seconds in (where the start is chosen to put it), late
+  // enough that a setup line can be read first.
+  const earliest = Math.max(2, Math.min(duration * 0.12, 4));
   const latest = duration - 1.5;
   const mean = (from, to) => {
     let sum = 0, n = 0;

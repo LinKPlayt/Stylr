@@ -8,6 +8,7 @@ import { APP_VERSION } from './version.js';
 import { PHOTO_SECONDS, cloneVideo, disposeVideo, dropWorkerMedia, grabThumbnail, isImageFile, loadPhoto, loadVideo } from './media.js';
 import { MAX_SOUND_BYTES, SOUND_ACCEPT, fetchPreview, searchSongs, stopPreview, togglePreview } from './music.js';
 import { PACES, makePlan } from './planner.js';
+import { TRANSITION_OPTIONS } from './transitions.js';
 import { AI_VIBES, CATEGORIES, generateCaption, generateQuotes, loadLibrary } from './quotes.js';
 import {
   CANVAS_H, CANVAS_W, DEFAULT_STYLE, POSITION_Y, STYLE_OPTIONS,
@@ -20,20 +21,21 @@ const MAX_VIDEOS = 12;
 const PREVIEW_WIDTH = 720;
 const SETTING_OPTIONS = {
   fx: FX_OPTIONS,
+  transitions: TRANSITION_OPTIONS,
   look: LOOK_OPTIONS,
   order: { shuffle: 'Mix it up', ordered: 'As added' },
-  quality: { 1080: '1080p (best)', 720: '720p (faster)' },
+  quality: { 1080: '1080p (best)', '1080-60': '1080p · 60 fps (smoothest)', 720: '720p (lighter)' },
   exportAudio: { song: 'Include the song', none: 'Leave it out (add it in TikTok)' },
 };
 
 // One-tap looks: cut speed, beat effect, filter and text style together.
 const VIBES = {
-  clean: { label: '✨ Clean', pace: 'auto', fx: 'zoom', look: 'natural', style: { look: 'outline', font: 'heavy', color: 'white', textCase: 'asis', animation: 'pulse' } },
-  hype: { label: '⚡ Hype', pace: 'hype', fx: 'shake', look: 'vivid', style: { look: 'outline', font: 'heavy', color: 'yellow', textCase: 'upper', animation: 'pulse' } },
-  aesthetic: { label: '🌸 Aesthetic', pace: 'chill', fx: 'none', look: 'film', style: { look: 'shadow', font: 'serif', color: 'white', textCase: 'lower', animation: 'words' } },
-  golden: { label: '🌅 Golden hour', pace: 'auto', fx: 'zoom', look: 'golden', style: { look: 'shadow', font: 'rounded', color: 'white', textCase: 'asis', animation: 'lines' } },
-  moody: { label: '🖤 Moody', pace: 'steady', fx: 'flash', look: 'moody', style: { look: 'boxed', font: 'typewriter', color: 'black', textCase: 'lower', animation: 'words' } },
-  vintage: { label: '🎞️ Vintage', pace: 'steady', fx: 'none', look: 'bw', style: { look: 'boxed', font: 'typewriter', color: 'white', textCase: 'lower', animation: 'popIn' } },
+  clean: { label: '✨ Clean', pace: 'auto', transitions: 'auto', fx: 'zoom', look: 'natural', style: { look: 'outline', font: 'heavy', color: 'white', textCase: 'asis', animation: 'pulse' } },
+  hype: { label: '⚡ Hype', pace: 'hype', transitions: 'smooth', fx: 'shake', look: 'vivid', style: { look: 'outline', font: 'heavy', color: 'yellow', textCase: 'upper', animation: 'pulse' } },
+  aesthetic: { label: '🌸 Aesthetic', pace: 'chill', transitions: 'soft', fx: 'none', look: 'film', style: { look: 'shadow', font: 'serif', color: 'white', textCase: 'lower', animation: 'words' } },
+  golden: { label: '🌅 Golden hour', pace: 'auto', transitions: 'auto', fx: 'zoom', look: 'golden', style: { look: 'shadow', font: 'rounded', color: 'white', textCase: 'asis', animation: 'lines' } },
+  moody: { label: '🖤 Moody', pace: 'steady', transitions: 'soft', fx: 'flash', look: 'moody', style: { look: 'boxed', font: 'typewriter', color: 'black', textCase: 'lower', animation: 'words' } },
+  vintage: { label: '🎞️ Vintage', pace: 'steady', transitions: 'cuts', fx: 'none', look: 'bw', style: { look: 'boxed', font: 'typewriter', color: 'white', textCase: 'lower', animation: 'popIn' } },
 };
 const BEAT_FIXES = { half: '½ speed', double: '2× speed', shift: 'Shift ½ beat', bar: 'Move the “1”' };
 
@@ -54,6 +56,7 @@ const state = {
   musicStart: null, // null = auto (most energetic part)
   quote: null,
   style: { ...DEFAULT_STYLE },
+  transitions: 'auto', // smart transitions on phrases, drops and quiet parts
   fx: 'zoom',
   look: 'natural',
   order: 'shuffle',
@@ -109,7 +112,13 @@ function show(screen) {
   if (screen === 'clips') renderClips();
   if (screen === 'sound') renderSound();
   if (screen === 'quote') renderQuotes();
-  if (screen === 'editor') { state.visitedEditor = true; renderSoundPanel(); renderUndo(); rebuild(); }
+  if (screen === 'editor') {
+    state.visitedEditor = true;
+    renderSoundPanel();
+    renderUndo();
+    rebuild();
+    setTimeout(() => loadExporter().catch(() => {}), 1500); // ready by the time Export is tapped
+  }
 }
 
 const nextFrame = () => new Promise((r) => setTimeout(r, 30));
@@ -176,7 +185,7 @@ function saveMetaNow() {
     } : null,
     settings: {
       length: state.length, pace: state.pace, manualBpm: state.manualBpm, musicStart: state.musicStart,
-      style: state.style, fx: state.fx, look: state.look, order: state.order, quality: state.quality, exportAudio: state.exportAudio, seed: state.seed,
+      style: state.style, transitions: state.transitions, fx: state.fx, look: state.look, order: state.order, quality: state.quality, exportAudio: state.exportAudio, seed: state.seed,
     },
     quote: state.quote,
   }).catch(draftWarn);
@@ -887,7 +896,7 @@ async function runAI() {
 
 // ---------- editor ----------
 
-const vibeMatches = (v) => state.pace === v.pace && state.fx === v.fx && state.look === v.look
+const vibeMatches = (v) => state.pace === v.pace && state.transitions === v.transitions && state.fx === v.fx && state.look === v.look
   && Object.entries(v.style).every(([k, val]) => state.style[k] === val);
 
 function renderVibes() {
@@ -907,7 +916,7 @@ function renderVibes() {
 
 function applyVibe(key) {
   const vibe = VIBES[key];
-  Object.assign(state, { pace: vibe.pace, fx: vibe.fx, look: vibe.look });
+  Object.assign(state, { pace: vibe.pace, transitions: vibe.transitions, fx: vibe.fx, look: vibe.look });
   state.style = { ...state.style, ...vibe.style };
   syncControls();
   saveMetaSoon();
@@ -968,6 +977,7 @@ async function rebuild({ autoplay = false } = {}) {
       seed: state.seed,
       musicStart: state.sound ? state.musicStart ?? undefined : undefined,
       ordered: state.order === 'ordered',
+      transitions: state.transitions,
     });
   } catch (error) {
     toast(error.message);
@@ -1103,6 +1113,18 @@ engine.onTime = (t) => { if (state.plan) $('timeline-fill').style.width = `${Mat
 
 let wakeLock = null;
 
+// The frame-exact exporter (and its muxer) loads on first use; the editor warms it up early.
+let exporterModule = null;
+const loadExporter = () => (exporterModule ??= import('./exporter.js').catch((error) => { exporterModule = null; throw error; }));
+const EXACT_KEY = 'stylr.exactExport'; // 'off' after an exact export failed on this phone
+const SLOW60_KEY = 'stylr.exact60'; // 'slow' when this phone couldn't render 60 fps in time
+const bitrateFor = (width, fps) => (width === 720 ? 6_000_000 : fps === 60 ? 16_000_000 : 12_000_000);
+const exportSpec = () => {
+  const width = state.quality === '720' ? 720 : 1080;
+  const fps = state.quality === '1080-60' ? 60 : 30;
+  return { width, fps, bitrate: bitrateFor(width, fps) };
+};
+
 let exporting = false;
 let exportCancelled = false;
 async function exportVideo() {
@@ -1121,31 +1143,75 @@ async function exportVideo() {
   await unlockAudio();
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
   try {
-    engine.setResolution(Number(state.quality));
+    const spec = exportSpec();
+    engine.setResolution(spec.width);
     $('export-title').textContent = 'Getting your clips ready…';
     const notReady = await engine.prepare();
     if (notReady) console.warn(`${notReady} clip(s) not ready before export`);
     if (exportCancelled) throw new Error('Export cancelled.');
-    if (measuredLead == null && engine.audioBuffer && state.exportAudio !== 'none') {
-      $('export-title').textContent = 'Tuning beat sync for your phone (only once)…';
-      const lead = await engine.calibrate(pool);
-      if (lead != null) {
-        measuredLead = Math.min(0.3, Math.max(0, lead));
-        engine.exportLead = measuredLead;
-        try { localStorage.setItem(SYNC_KEY, JSON.stringify({ ua: navigator.userAgent, lead: measuredLead, at: Date.now() })); } catch {}
-      }
-      if (exportCancelled) throw new Error('Export cancelled.');
-      if (document.hidden) throw new Error('Export was interrupted. Keep stylr open on screen while it renders.');
+    const song = engine.audioBuffer && state.exportAudio !== 'none' ? engine.audioBuffer : null;
+    const onProgress = (p) => {
+      const pct = Math.min(100, Math.round(p * 100));
+      $('export-bar').style.width = `${pct}%`;
+      $('export-pct').textContent = `${pct}%`;
+    };
+    let blob = null;
+    // 1. Frame-exact export where the phone supports it: cuts land exactly on the beat.
+    let exact = null;
+    if (localStorage.getItem(EXACT_KEY) !== 'off') {
+      try {
+        const mod = await loadExporter();
+        const codecs = await mod.exactSupport({ width: spec.width, height: Math.round((spec.width * 16) / 9), bitrate: spec.bitrate, audio: Boolean(song) });
+        if (codecs) exact = { mod, codecs };
+      } catch (error) { console.warn('exact export unavailable', error); }
     }
-    $('export-title').textContent = 'Rendering your edit…';
-    await engine.showStill(0);
-    const blob = await engine.record({
-      onProgress: (p) => {
-        const pct = Math.min(100, Math.round(p * 100));
-        $('export-bar').style.width = `${pct}%`;
-        $('export-pct').textContent = `${pct}%`;
-      },
-    });
+    let fpsNote = '';
+    if (exact) {
+      let fps = spec.fps;
+      if (fps === 60 && localStorage.getItem(SLOW60_KEY) === 'slow') fps = 30;
+      for (;;) {
+        if (exportCancelled) throw new Error('Export cancelled.');
+        $('export-title').textContent = 'Rendering your edit…';
+        onProgress(0);
+        await engine.showStill(0);
+        try {
+          blob = await exact.mod.exportExact(engine, { fps, bitrate: bitrateFor(spec.width, fps), codecs: exact.codecs, song, onProgress });
+          break;
+        } catch (error) {
+          if (exportCancelled || document.hidden) throw error;
+          engine.setResolution(spec.width);
+          if (error.slow && fps === 60) {
+            // Too much for this phone at 60 fps: render it at 30 instead (and from now on).
+            try { localStorage.setItem(SLOW60_KEY, 'slow'); } catch {}
+            fps = 30;
+            continue;
+          }
+          // Something on this phone didn't work: use the screen recorder now and from now on.
+          console.warn('exact export failed, using the recorder', error);
+          try { localStorage.setItem(EXACT_KEY, 'off'); } catch {}
+          break;
+        }
+      }
+      if (blob && fps !== spec.fps) fpsNote = 'This phone can’t render 60 fps in time, so this video is 30 fps.';
+    }
+    // 2. Otherwise record the screen in real time (measuring this phone's recording delay once).
+    if (!blob) {
+      if (exportCancelled) throw new Error('Export cancelled.');
+      if (measuredLead == null && song) {
+        $('export-title').textContent = 'Tuning beat sync for your phone (only once)…';
+        const lead = await engine.calibrate(pool);
+        if (lead != null) {
+          measuredLead = Math.min(0.3, Math.max(0, lead));
+          engine.exportLead = measuredLead;
+          try { localStorage.setItem(SYNC_KEY, JSON.stringify({ ua: navigator.userAgent, lead: measuredLead, at: Date.now() })); } catch {}
+        }
+        if (exportCancelled) throw new Error('Export cancelled.');
+        if (document.hidden) throw new Error('Export was interrupted. Keep stylr open on screen while it renders.');
+      }
+      $('export-title').textContent = 'Rendering your edit…';
+      await engine.showStill(0);
+      blob = await engine.record({ fps: spec.fps, bitrate: spec.bitrate, onProgress });
+    }
     const ext = blob.type.includes('webm') ? 'webm' : 'mp4';
     state.exportFile = new File([blob], `stylr-${Date.now()}.${ext}`, { type: blob.type || 'video/mp4' });
     const link = $('download');
@@ -1157,12 +1223,13 @@ async function exportVideo() {
     const silent = state.exportAudio === 'none' && state.sound;
     $('silent-tip').hidden = !silent;
     if (silent) $('silent-tip').innerHTML = `This video has no sound. In TikTok or Reels, tap <b>Add sound</b>, pick <b>${escapeHtml(state.sound.name)}</b>${state.sound.artist ? ` by ${escapeHtml(state.sound.artist)}` : ''}, and slide it so a beat hits right at the start.`;
+    if (fpsNote) toast(fpsNote);
     loadCaptions();
   } catch (error) {
     $('export-progress').hidden = true;
     $('export-error').hidden = false;
     $('export-error-text').textContent = error.message || 'Something went wrong while rendering.';
-    $('export-retry-720').hidden = state.quality !== '1080' || exportCancelled;
+    $('export-retry-720').hidden = state.quality === '720' || exportCancelled;
   } finally {
     try { await wakeLock?.release(); } catch {}
     wakeLock = null;
@@ -1286,7 +1353,7 @@ document.querySelectorAll('select[data-setting]').forEach((select) => {
     if (key === 'fx') engine.setOptions({ fx: state.fx });
     else if (key === 'look') engine.setLook(state.look);
     else if (key === 'exportAudio') engine.setOptions({ exportAudio: state.exportAudio });
-    else if (key === 'order') rebuild();
+    else if (key === 'order' || key === 'transitions') rebuild();
     // quality only changes the export; the preview always renders at PREVIEW_WIDTH
   });
 });
@@ -1301,7 +1368,7 @@ $('guides').addEventListener('change', (e) => engine.setOptions({ showGuides: e.
 $('retune-sync').addEventListener('click', () => {
   measuredLead = null;
   engine.exportLead = 1 / 60;
-  try { localStorage.removeItem(SYNC_KEY); } catch {}
+  try { localStorage.removeItem(SYNC_KEY); localStorage.removeItem(EXACT_KEY); localStorage.removeItem(SLOW60_KEY); } catch {}
   toast('Beat sync will be measured again on your next export.');
 });
 
