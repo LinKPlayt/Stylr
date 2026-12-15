@@ -4,3 +4,10 @@
 
 /sw.js
   Cache-Control: no-cache
+
+# The AI beat model and its runtime: their names carry their version, so they never change.
+/models/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/vendor/ort-1.31.1/*
+  Cache-Control: public, max-age=31536000, immutable

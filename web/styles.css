@@ -189,6 +189,8 @@ button:disabled { opacity: 0.35; cursor: default; }
 .sound-panel .row-label { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); }
 .sound-panel input[type="range"] { width: 100%; accent-color: var(--pink); }
 .sound-panel .small { align-self: auto; }
+.ai-status { font-size: 13px; color: var(--muted); }
+.ai-status[hidden] { display: none; }
 
 .quote { position: relative; padding-right: 44px; }
 .quote .star { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border-radius: 50%; font-size: 18px; color: var(--muted); }

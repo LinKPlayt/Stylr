@@ -1,7 +1,7 @@
 # Making stylr's videos 10× better: research, what shipped, what's next
 
 This note covers what "10× better" means for a beat-synced edit, what we measured, what
-version 12 changed, and what further gains would need (including models we could add).
+versions 12 and 13 changed, and what further gains would need (including models we could add).
 Sources are at the end.
 
 ## What makes an edit feel good
@@ -81,12 +81,34 @@ and intros without drums. The in-app ½×/2×/shift/"move the 1" fixes exist for
 - Expected gain: correct downbeats (the "1") on far more songs. That is exactly what the
   new bar-aligned cuts and drop detection depend on.
 
-**Status: blocked pending your OK.** The weights are published on Hugging Face. This build
-environment's safety check refused the download (it was treated as fetching third-party
-code and weights without your explicit approval), so this release doesn't include them.
-The environment's network allowlist now includes `huggingface.co`. To go ahead, approve
-downloading the Beat This! small ONNX weights (MIT licence) and serving them from stylr's
-own site.
+**Status: shipped in version 13.** How it works in stylr:
+
+- The model is the small Beat This! checkpoint (`small0`, 2,099,736 parameters) as an ONNX
+  file with a fixed 1500×128 input (10.6 MB; it loads in about a second, against 2.6 s for
+  the variable-size export). Two independent conversions of the same checkpoint were
+  compared: all 115 weight tensors and all outputs are identical.
+- The log-mel front end is ported to JavaScript (`neural-core.js`) and matches the
+  reference to within 6·10⁻¹¹. Splitting into 30-second windows, stitching ("keep first")
+  and peak picking follow the `beat-this` 1.1.0 package. On a test song and a 5-minute pop
+  song, the in-browser beats and downbeats were identical to the Python reference.
+- It runs in a module worker with onnxruntime-web 1.31.1 (WebAssembly SIMD, one thread),
+  about 3–4 s per 30-second window on the test machine (not yet measured on an iPhone), and
+  pauses while a video exports. The regular tracker's beats are used immediately, so
+  nothing waits for the model.
+- Post-processing: beats closer than 0.55 of a beat are dropped, beats the network skipped
+  (quiet bars, half-time sections) are filled in at the measured beat length, every beat is
+  snapped to its drum attack with the existing refinement, and the bar's "1" is the beat
+  position most of the network's downbeats agree on. If the network finds no steady beat,
+  the regular tracker's result stays.
+- The result is saved with the draft, so reopening an edit doesn't run the model again.
+  Undo restores the regular tracker's beats and remembers that choice.
+- Hosting: the model and runtime are served from stylr's own site (from Workers KV in the
+  embedded deploy) with year-long caching, and the service worker keeps them in their own
+  cache, so app updates don't download them again.
+
+On the 5-minute test song the two trackers agreed on tempo (143.8 vs 142.7 BPM) and on 79%
+of the downbeats; the network was steadier through the half-time sections, where the
+regular tracker's beats ran 20–35 ms late.
 
 ### 2. Better shots, not just better timing
 
@@ -132,5 +154,9 @@ training at this stage.
 - ITU-R BT.1359-1, relative timing of sound and vision:
   https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.1359-1-199811-I!!PDF-E.pdf
 - Audio-visual synchrony perception study: https://arxiv.org/pdf/2212.01686
-- Beat This! paper: https://arxiv.org/html/2407.21658v1; package: https://pypi.org/project/beat-this/;
-  ONNX export: https://huggingface.co/musetric/beat-this-onnx
+- Beat This! paper: https://arxiv.org/html/2407.21658v1; code: https://github.com/CPJKU/beat_this;
+  package: https://pypi.org/project/beat-this/
+- ONNX exports of the small0 checkpoint: https://huggingface.co/openmirlab/beat-this-onnx (the one
+  stylr ships, input fixed to 1500 frames), cross-checked against an independent conversion
+  on Hugging Face (identical weights and outputs)
+- onnxruntime-web (MIT): https://onnxruntime.ai/docs/tutorials/web/

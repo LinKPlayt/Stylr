@@ -90,7 +90,7 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 - [x] Cuts on the bar, always a cut on the drop, start a few seconds before the drop
 - [x] Frame-exact export (WebCodecs, iOS 26+): cuts within half a frame of the beat; 1080p 60 fps
 - [x] Instant, offline app shell (cache-first service worker, preloaded and minified modules)
-- [ ] Neural beat/downbeat tracking (Beat This! small, on-device), pending approval to bundle the model
+- [x] AI beat/downbeat check (Beat This! small, on-device, in the background; undo with one tap)
 - [ ] Best-moment picker: skip blurry/dark/static parts of clips (on-device frame analysis)
 - [ ] Keep the face centered when cropping landscape clips (on-device face detection)
 - [ ] Optional: mix the clips' original audio (voice) under the music

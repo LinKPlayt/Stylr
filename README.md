@@ -29,6 +29,7 @@ no accounts, no cost. Your videos never leave your phone: all editing happens on
 - ⚡ Opens instantly and works offline: the whole app is saved on your phone on the first visit, so reopening it doesn't wait for the network
 - #️⃣ Ready-to-paste caption + hashtags after export (AI-written, with a varied offline fallback, and a 🎵 song credit when you used a searched song); tap to copy
 - 💾 Your edit autosaves on the phone: close the app and pick up where you left off
+- 🎯 **AI beat check:** after a song is read, an AI beat-tracking model (Beat This!, running on your phone) checks the beats and the “1” of each bar in the background, then fine-tunes the cuts (one tap to undo). Nothing is uploaded; the model (about 11 MB) downloads once, on first use
 - 🥁 Beat feels off? Fix it in one tap: ½ speed, 2× speed, shift half a beat, or move the “1” of the bar
 - 🔀 One tap for another version: same clips and text, new cuts, exported again
 - ↩︎ Remix the cuts as often as you like, and undo back to a version you liked
@@ -62,8 +63,15 @@ self-contained variant instead, which serves the files from a Pages Function:
 
 ```
 node scripts/build-embedded.mjs
+node scripts/upload-large.mjs
 cd .deploy && npx wrangler pages deploy public --project-name stylr-app --branch claude/epic-hypatia-czghxv
 ```
+
+Files over 1 MB (the AI beat model and its WebAssembly runtime) are too big to embed, so
+`upload-large.mjs` puts them in a free Workers KV namespace (`stylr-files`, created on first
+run) and binds it to the deploy. Their names carry their version (`models/beat-this-small0.onnx`,
+`vendor/ort-1.31.1/`), and browsers keep them for a year: a new model or runtime version must
+get a new file name.
 
 The build minifies JavaScript and CSS when esbuild can be found (`npm i esbuild`, or point
 the `ESBUILD` environment variable at a copy, such as the one inside wrangler's
@@ -124,6 +132,11 @@ stylr shows quotes from its built-in library instead.
   and the next export starts fresh.
 - **60 fps:** if your phone can't render 60 fps in time, stylr tells you and saves that
   video (and later ones) at 30 fps. Re-tune beat sync lets it try 60 again.
+- **AI beat check:** needs iOS 16.4 or newer (older versions keep the regular beat finder).
+  The first song after installing downloads the model once (about 11 MB, kept on the phone
+  through updates); a 3-minute song takes a short while to check in the background, and
+  the edit works the whole time. It pauses while a video exports. If it changed the cuts,
+  stylr says so, with **Undo**.
 - Works best in **Safari on iOS 16 or newer**.
 - Very long or 4K/HDR clips work, but short 1080p clips import faster.
 
@@ -135,6 +148,7 @@ web/                 The app (plain HTML/CSS/JavaScript, no build step)
   styles.css         Look & feel
   js/app.js          Screens, state, import/export
   js/beat.js         Beat & tempo detection
+  js/neural*.js      AI beat check: log-mel front end, worker running the model, post-processing
   js/planner.js      Beat-synced edit planner
   js/engine.js       Plays the edit on a canvas; renders exports frame by frame (or records it)
   js/exporter.js     Frame-exact MP4 export with WebCodecs (loaded on demand)
@@ -150,12 +164,15 @@ web/                 The app (plain HTML/CSS/JavaScript, no build step)
   js/quotes.js       Quote library, AI ideas and captions
   quotes.json        Built-in quotes
   vendor/mediabunny.js  MP4 muxer (Mediabunny, MPL-2.0; licence alongside)
+  vendor/ort-1.31.1/    onnxruntime-web, WebAssembly build (Microsoft, MIT; licence alongside)
+  models/            Beat This! small model, ONNX (CPJKU, MIT; licence and provenance alongside)
   sw.js, manifest    Home Screen app, offline support, /media/ range server for clips
 functions/api/quotes.js   Free AI quote ideas (Cloudflare Workers AI)
 functions/api/caption.js  Free AI captions + hashtags
 functions/api/music/      Song search (Deezer → iTunes) and preview audio proxy
 lib/ai.js            Shared AI helpers: model fallback, origin check, rate limit
 scripts/build-embedded.mjs  Self-contained deploy build (see "Updating it")
+scripts/upload-large.mjs    Uploads files over 1 MB to Workers KV for that build
 wrangler.toml        Cloudflare Pages settings
 tests/               Automated tests (node --test tests/*.test.mjs)
 docs/PLAN.md         Product plan & roadmap

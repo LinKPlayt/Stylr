@@ -4,11 +4,21 @@
 // never mixes files from two versions.
 // Also a /media/ route that serves imported videos with proper byte-range responses: iOS Safari
 // sometimes stalls on blob: URLs for video; a same-origin URL with range support plays reliably.
-const CACHE = 'stylr-v12';
+// The AI beat model and its runtime (~25 MB) are kept apart from the versioned cache: downloaded
+// on first use only, then kept through app updates. Their file names carry their version, so a
+// new model or runtime is a new name (and the old one is cleared out).
+const CACHE = 'stylr-v13';
+const MODELS = 'stylr-models';
+const MODEL_FILES = [
+  'vendor/ort-1.31.1/ort.wasm.min.mjs', 'vendor/ort-1.31.1/ort-wasm-simd-threaded.mjs', 'vendor/ort-1.31.1/ort-wasm-simd-threaded.wasm',
+  'models/beat-this-small0.onnx',
+];
+const modelUrls = new Set(MODEL_FILES.map((f) => new URL(f, self.registration.scope).href));
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'quotes.json',
   'js/app.js', 'js/audio.js', 'js/beat.js', 'js/drafts.js', 'js/engine.js', 'js/exporter.js', 'js/fx.js', 'js/looks.js', 'js/music.js',
-  'js/media.js', 'js/planner.js', 'js/probe.js', 'js/quotes.js', 'js/text.js', 'js/transitions.js', 'js/version.js',
+  'js/media.js', 'js/neural.js', 'js/neural-core.js', 'js/neural-worker.js', 'js/planner.js', 'js/probe.js', 'js/quotes.js', 'js/text.js',
+  'js/transitions.js', 'js/version.js',
   'vendor/mediabunny.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
@@ -22,7 +32,9 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('stylr-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('stylr-') && k !== CACHE && k !== MODELS).map((k) => caches.delete(k))))
+      .then(() => caches.open(MODELS))
+      .then((cache) => cache.keys().then((requests) => Promise.all(requests.filter((r) => !modelUrls.has(r.url)).map((r) => cache.delete(r)))))
       .then(() => self.clients.claim()),
   );
 });
@@ -105,6 +117,17 @@ async function fromCache(request) {
   }
 }
 
+async function fromModels(event) {
+  const url = event.request.url;
+  const cache = await caches.open(MODELS);
+  const hit = await cache.match(url);
+  if (hit) return hit;
+  const response = await fetch(url);
+  // Hand it over while it downloads (the runtime compiles as it streams); keep a copy as well.
+  if (response.ok) event.waitUntil(cache.put(url, response.clone()).catch(() => {}));
+  return response;
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
@@ -114,5 +137,9 @@ self.addEventListener('fetch', (event) => {
   }
   // The API and the update check always go to the network (and never fill the cache).
   if (url.pathname.startsWith('/api/') || url.pathname.endsWith('/version.json') || url.pathname.endsWith('/sw.js')) return;
+  if (modelUrls.has(url.origin + url.pathname)) {
+    event.respondWith(fromModels(event));
+    return;
+  }
   event.respondWith(fromCache(event.request));
 });

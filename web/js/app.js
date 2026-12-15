@@ -182,6 +182,7 @@ function saveMetaNow() {
     sound: state.sound ? {
       name: state.sound.name, artist: state.sound.artist, artwork: state.sound.artwork, kind: state.sound.kind,
       id: state.sound.id, clipId: state.sound.clipId, full: Boolean(state.sound.full), baseAnalysis: state.sound.baseAnalysis, beatFixes: state.sound.beatFixes ?? [],
+      aiOff: Boolean(state.sound.ai?.off),
     } : null,
     settings: {
       length: state.length, pace: state.pace, manualBpm: state.manualBpm, musicStart: state.musicStart,
@@ -239,10 +240,14 @@ async function resumeDraft({ screen = 'editor' } = {}) {
         const decoded = await decodeAudio(await blob.arrayBuffer());
         const { buffer, analysis } = finishSound(decoded, baseAnalysis);
         const beatFixes = meta.sound.beatFixes ?? [];
+        const { aiOff, ...saved } = meta.sound;
         state.sound = {
-          ...meta.sound, kind: meta.sound.kind ?? 'file', baseAnalysis, buffer, file: blob,
+          ...saved, kind: meta.sound.kind ?? 'file', baseAnalysis, buffer, file: blob,
           unfixed: analysis, beatFixes, analysis: beatFixes.reduce(retime, analysis),
+          ai: baseAnalysis.neural ? { done: true } : aiOff ? { off: true } : null,
         };
+        // Saved before the AI check finished (or by an older version): check it now.
+        if (!state.sound.ai) aiCheck(state.sound, decoded);
       }
     }
     Object.assign(state, meta.settings ?? {});
@@ -545,6 +550,7 @@ async function importSound(file, meta) {
     return;
   }
   stopPreview();
+  stopAiCheck();
   analyzing = true;
   renderSound();
   await nextFrame();
@@ -556,11 +562,12 @@ async function importSound(file, meta) {
     const { samples, sampleRate } = prepareSamples(decoded);
     const baseAnalysis = analyzeBeats(samples, sampleRate);
     const { buffer, analysis } = finishSound(decoded, baseAnalysis);
-    state.sound = { ...meta, buffer, analysis, baseAnalysis, file, unfixed: analysis, beatFixes: [] };
+    state.sound = { ...meta, buffer, analysis, baseAnalysis, file, unfixed: analysis, beatFixes: [], ai: null };
     state.musicStart = null;
     state.plan = null;
     saveMedia('sound', file);
     saveMetaSoon();
+    aiCheck(state.sound, decoded, { samples, sampleRate });
   } catch (error) {
     console.warn('sound import failed', error);
     toast(meta.kind === 'video'
@@ -569,6 +576,123 @@ async function importSound(file, meta) {
   }
   analyzing = false;
   renderSound();
+}
+
+// ---------- AI beat check ----------
+// After a song is read, the AI model (Beat This!) checks its beats in the background. The regular
+// tracker's beats are used until it's done, and stay if the model doesn't find a steady beat.
+let neuralModule = null;
+const loadNeural = () => (neuralModule ??= import('./neural.js').catch((error) => { neuralModule = null; throw error; }));
+let aiJob = null; // AbortController of the running check
+let aiAfterExport = null; // a result that arrived while exporting: applied once it's done
+
+function stopAiCheck() {
+  aiJob?.abort();
+  aiJob = null;
+  aiAfterExport = null;
+}
+
+/**
+ * @param {object} sound  state.sound when the check started (a newer song cancels it)
+ * @param {AudioBuffer} decoded  the song as read (not looped)
+ * @param {{samples: Float32Array, sampleRate: number}} [prepared]  prepareSamples(decoded), if at hand
+ */
+async function aiCheck(sound, decoded, prepared) {
+  stopAiCheck();
+  const job = new AbortController();
+  aiJob = job;
+  // Gives up (keeping the regular beats) if nothing moves for 3 minutes, e.g. a download that
+  // never finishes; the time spent paused for an export doesn't count.
+  let watchdog = 0;
+  const watch = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => {
+      if (exporting) { watch(); return; }
+      job.abort();
+      neuralModule?.then((m) => m.resetBeats()).catch(() => {});
+    }, 180_000);
+  };
+  try {
+    const neural = await loadNeural();
+    if (job.signal.aborted || !neural.neuralSupported()) return;
+    sound.ai = { progress: 0 };
+    renderAiStatus();
+    watch();
+    const found = await neural.findBeats(decoded, {
+      signal: job.signal,
+      onProgress: (p) => { sound.ai.progress = p; renderAiStatus(); watch(); },
+    });
+    if (job.signal.aborted || state.sound !== sound) return;
+    const { samples, sampleRate } = prepared ?? prepareSamples(decoded);
+    const base = neural.neuralAnalysis(found, { samples, sampleRate, duration: sound.baseAnalysis.duration });
+    console.info(`AI beat check: ${found.beats.length} beats in ${found.ms} ms${base ? '' : ' (no steady beat: kept the regular tracker)'}`);
+    if (!base) { sound.ai = { done: true, kept: true }; return; }
+    applyAiBeats(sound, decoded, base);
+  } catch (error) {
+    if (error?.name !== 'AbortError') console.warn('AI beat check failed', error);
+    if (sound.ai && !sound.ai.done) sound.ai = null;
+  } finally {
+    clearTimeout(watchdog);
+    if (aiJob === job) aiJob = null;
+    renderAiStatus();
+  }
+}
+
+function applyAiBeats(sound, decoded, base) {
+  if (state.sound !== sound) return;
+  if (exporting) { aiAfterExport = () => applyAiBeats(sound, decoded, base); return; }
+  const before = {
+    baseAnalysis: sound.baseAnalysis, unfixed: sound.unfixed, analysis: sound.analysis, beatFixes: sound.beatFixes,
+    buffer: sound.buffer, musicStart: state.musicStart,
+  };
+  const { buffer, analysis } = finishSound(decoded, base);
+  Object.assign(sound, { baseAnalysis: base, buffer, unfixed: analysis, analysis, beatFixes: [], ai: { done: true } });
+  if (state.musicStart != null) {
+    // Keep the chosen part of the song, on the bar's "1" as the model hears it.
+    const max = analysis.duration - state.length;
+    const downs = downbeatTimes(analysis).filter((t) => t <= max + 0.01);
+    state.musicStart = downs.length ? downs.reduce((a, b) => (Math.abs(b - before.musicStart) < Math.abs(a - before.musicStart) ? b : a)) : null;
+  }
+  saveMetaSoon();
+  if (!isEditor()) { renderSound(); return; }
+  renderSoundPanel();
+  rebuild();
+  if (beatsMoved(before.analysis, analysis)) {
+    toast('🎯 AI fine-tuned the beat.', { label: 'Undo', run: () => undoAiBeats(sound, before) });
+  }
+}
+
+function undoAiBeats(sound, before) {
+  if (state.sound !== sound || exporting) return;
+  const { musicStart, ...rest } = before;
+  Object.assign(sound, rest, { ai: { off: true } });
+  state.musicStart = musicStart;
+  saveMetaSoon();
+  renderSoundPanel();
+  rebuild();
+  toast('Back to the beat stylr found first.');
+}
+
+/** Whether a listener would notice: a different tempo, bar start or beat positions. */
+function beatsMoved(a, b) {
+  if (Math.abs(a.bpm / b.bpm - 1) > 0.02) return true;
+  const near = (list, t) => list.reduce((best, x) => (Math.abs(x - t) < Math.abs(best - t) ? x : best), Infinity);
+  const downsA = downbeatTimes(a);
+  if (downbeatTimes(b).filter((t) => Math.abs(near(downsA, t) - t) > 0.07).length > 2) return true;
+  const off = b.beatTimes.filter((t) => Math.abs(near(a.beatTimes, t) - t) > 0.025).length;
+  return off > b.beatTimes.length * 0.1;
+}
+
+function aiStatusText() {
+  const ai = state.sound?.ai;
+  if (!ai || ai.off) return '';
+  if (ai.done) return ai.kept ? '' : '🎯 Beat checked by AI';
+  return ai.progress > 0 ? `🎯 AI is checking the beat… ${Math.round(ai.progress * 100)}%` : '🎯 Getting the AI beat check ready…';
+}
+
+function renderAiStatus() {
+  const text = aiStatusText();
+  document.querySelectorAll('.ai-status').forEach((el) => { el.textContent = text; el.hidden = !text; });
 }
 
 let searchToken = 0;
@@ -661,6 +785,7 @@ async function useSearchedSong(song) {
 }
 
 function clearSound() {
+  stopAiCheck();
   state.sound = null;
   state.musicStart = null;
   if (draftsEnabled) drafts.deleteMedia('sound').catch(() => {});
@@ -694,7 +819,8 @@ function soundSummary() {
     ? `${Math.round(looped.originalDuration)}s${kind === 'search' && !state.sound.full ? ' preview' : ''}, looped on the beat`
     : state.sound.full ? `full song, ${formatTime(state.sound.buffer?.duration ?? analysis.duration)}` : formatTime(state.sound.buffer?.duration ?? analysis.duration);
   return `<b>🎵 ${escapeHtml(name)}${artist ? ` <span class="muted">· ${escapeHtml(artist)}</span>` : ''}</b>
-      <span class="muted">${Math.round(analysis.bpm)} BPM · ${analysis.beatTimes.length} beats · ${length}</span>`;
+      <span class="muted">${Math.round(analysis.bpm)} BPM · ${analysis.beatTimes.length} beats · ${length}</span>
+      <span class="muted ai-status"${aiStatusText() ? '' : ' hidden'}>${aiStatusText()}</span>`;
 }
 
 function renderSound(message = 'Reading the sound…') {
@@ -746,6 +872,7 @@ function renderSoundPanel() {
     const current = state.musicStart ?? state.plan?.musicStart ?? 0;
     panel.innerHTML = `<div class="sound-panel">
         <div class="row-label"><b>🎵 ${escapeHtml(state.sound.name)}</b><span>${Math.round(state.sound.analysis.bpm)} BPM${state.sound.analysis.looped ? ' · looped' : ''}</span></div>
+        <div class="ai-status"${aiStatusText() ? '' : ' hidden'}>${aiStatusText()}</div>
         <div class="row-label"><span>Song starts at <b id="start-label">${formatTime(current)}</b>${state.musicStart == null ? ' (auto: best part)' : ''}</span></div>
         <canvas class="wave" id="wave" width="680" height="72"></canvas>
         <input type="range" id="music-start" min="0" max="${max.toFixed(2)}" step="0.01" value="${Math.min(current, max).toFixed(2)}" ${max <= 0 ? 'disabled' : ''}>
@@ -1081,6 +1208,7 @@ engine.onTime = (t) => { if (state.plan) $('timeline-fill').style.width = `${Mat
     return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (state.plan?.duration ?? 0);
   };
   const seek = async (t) => {
+    scrub.last = t;
     $('timeline-fill').style.width = `${(t / state.plan.duration) * 100}%`;
     if (scrub.busy) { scrub.pending = t; return; } // one seek at a time; the latest wins
     scrub.busy = true;
@@ -1090,7 +1218,7 @@ engine.onTime = (t) => { if (state.plan) $('timeline-fill').style.width = `${Mat
   };
   bar.addEventListener('pointerdown', (e) => {
     if (!state.plan || exporting) return;
-    scrub = { resume: engine.playing, busy: false, pending: null };
+    scrub = { resume: engine.playing, busy: false, pending: null, last: 0 };
     engine.stop();
     bar.setPointerCapture(e.pointerId);
     seek(timeAt(e));
@@ -1099,7 +1227,8 @@ engine.onTime = (t) => { if (state.plan) $('timeline-fill').style.width = `${Mat
   const end = async (e) => {
     if (!scrub) return;
     const { resume } = scrub;
-    const t = timeAt(e);
+    // A cancelled touch (e.g. the page scrolled) has no useful position: stay where it was.
+    const t = e.type === 'pointercancel' ? scrub.last : timeAt(e);
     while (scrub.busy) await nextFrame();
     scrub = null;
     if (resume) startPlayback(t);
@@ -1131,6 +1260,9 @@ async function exportVideo() {
   if (exporting) return;
   exporting = true;
   exportCancelled = false;
+  // The phone's full power goes to the video: the AI beat check stops (after the window it's on).
+  const beatsPaused = neuralModule?.then((m) => m.pauseBeats(true)).catch(() => {});
+  const aiWasRunning = Boolean(aiJob);
   engine.stop();
   $('export-sheet').hidden = false;
   $('export-progress').hidden = false;
@@ -1148,6 +1280,7 @@ async function exportVideo() {
     $('export-title').textContent = 'Getting your clips ready…';
     const notReady = await engine.prepare();
     if (notReady) console.warn(`${notReady} clip(s) not ready before export`);
+    await beatsPaused;
     if (exportCancelled) throw new Error('Export cancelled.');
     const song = engine.audioBuffer && state.exportAudio !== 'none' ? engine.audioBuffer : null;
     const onProgress = (p) => {
@@ -1186,9 +1319,10 @@ async function exportVideo() {
             fps = 30;
             continue;
           }
-          // Something on this phone didn't work: use the screen recorder now and from now on.
+          // Something on this phone didn't work: use the screen recorder now and from now on
+          // (but only now if it may just have been slowed by the AI beat check).
           console.warn('exact export failed, using the recorder', error);
-          try { localStorage.setItem(EXACT_KEY, 'off'); } catch {}
+          if (!(error.slow && aiWasRunning)) try { localStorage.setItem(EXACT_KEY, 'off'); } catch {}
           break;
         }
       }
@@ -1236,6 +1370,10 @@ async function exportVideo() {
     exporting = false;
     engine.setResolution(PREVIEW_WIDTH); // resizing clears the canvas: paint the still again
     engine.showStill(0);
+    neuralModule?.then((m) => m.pauseBeats(false)).catch(() => {});
+    const later = aiAfterExport;
+    aiAfterExport = null;
+    later?.();
   }
 }
 
@@ -1299,6 +1437,7 @@ document.addEventListener('visibilitychange', () => {
 // ---------- wiring ----------
 
 function resetEdit() {
+  stopAiCheck();
   forgetRemoved();
   for (const clip of state.clips) disposeClip(clip);
   Object.assign(state, {
