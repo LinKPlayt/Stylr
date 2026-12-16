@@ -36,22 +36,39 @@ make anyone wait.
 | Opening the app | Network-first: every launch waited on the network for each file (250–500 ms per file on the live site) | **Cache-first offline app**: the whole app is saved on the phone on first visit. Reopening takes ~56 ms with **zero** network requests, and it works offline. Updates still arrive through the in-app **Update now** banner | Service-worker upgrade tests (live v10 → new version, and new → newer): warm open timing, offline open, update replaces the cache |
 | First load | 15 modules discovered one import at a time | All modules **preloaded in parallel**; code **minified** at deploy (−76 KB); the export muxer (64 KB gzipped) loads only when the editor opens | Shell test (every module is preloaded and precached) |
 
-### How the frame-exact export works
+### How the frame-exact export works (version 14)
 
-- The videos still play in real time, because seeking video frame by frame is slow on
-  iPhone. On each display frame, the engine draws every output frame that's due. Frame *k*
-  shows the edit at the middle of its time on screen, (k + ½)/fps, and is stamped *k*/fps.
-- Frames go to the hardware H.264 encoder through Mediabunny's `CanvasSource`. The song
-  is rendered with an `OfflineAudioContext` (same start point, same fades), then encoded
-  to AAC (Opus where AAC isn't available) and muxed into a fast-start MP4.
+- **Offline, from decoded footage.** Version 12 drew export frames while the clips played in
+  `<video>` elements in real time. Whenever the phone fell behind, the same video frame was
+  drawn again (a freeze) and the next one skipped, and a slow encoder ended the export
+  ("couldn't keep up") and fell back to the screen recorder. Version 14 no longer plays
+  anything during an export: each clip is demuxed and decoded with Mediabunny's
+  `VideoSampleSink` (WebCodecs `VideoDecoder`), and frame *k* is built from the exact frame
+  of footage that belongs at (k + ½)/fps. The encoder is awaited for every frame, so a slow
+  phone takes longer but never drops, repeats or slows a frame.
+- **Where a clip can't be decoded** (a codec the phone's WebCodecs doesn't offer), that
+  clip's frames come from seeking a `<video>` element to each frame's time: slower, still exact.
+- Frames go to the hardware H.264 encoder through `CanvasSource` with the encoder in
+  quality mode and a keyframe every second. The song is rendered with an
+  `OfflineAudioContext` (same start point, same fades), encoded to AAC (Opus where AAC
+  isn't available) and muxed into a fast-start MP4.
 - **Where it runs:** with the song, it needs WebCodecs audio encoding, which arrived in
   Safari 26 (iOS 26). Video-only exports ("export without the song") work from iOS 16.4.
-  Anywhere else, stylr uses the screen recorder as before, including its one-time sync
+  Anywhere else, stylr records the live playback as before, including its one-time sync
   calibration.
-- **Safety:** if the encoder falls behind (more than a second at 30 fps, half a second at
-  60 fps), stylr stops rather than risk running out of memory. At 60 fps it retries at 30 fps and remembers this for the
-  phone. For any other error it falls back to the screen recorder and uses it from then
-  on. **More → Re-tune beat sync** resets all of this.
+- **Safety:** if anything fails mid-export, that one video is recorded instead, and the next
+  export tries the exact path again. Cancel works at any frame.
+
+## What version 14 changed: smooth video and better shots
+
+| Area | v13 | v14 | How it was checked |
+|---|---|---|---|
+| Frozen frames in the saved video | Frames drawn from live playback: **8.3% repeated frames, 29 skipped**, every shot opened on a frozen frame, 60 fps clips juddered. With the CPU slowed 4×, the export stopped and fell back to the screen recorder: **9.2 fps** | Offline render from decoded footage: **0 repeated, 0 skipped**, a true 30 fps (or 60) even with the CPU slowed 4× (it just took 28 s for a 15 s edit instead of 10 s) | Barcode clips (every frame carries its own number), exported and decoded frame by frame: each shot checked for repeats, skips and speed |
+| Slow motion | Short clips were stretched up to 1.6× slower to fill a shot (visible as low frame rate) | **Every video plays at its real speed.** A shot longer than the clip is split on a beat (or half-beat) into two shots instead | Unit tests; every exported shot measured at 1.00× |
+| Choosing the footage | A random window of each clip | **Best moments:** each clip is measured on the phone (sharpness, exposure, contrast, motion, every ¼ s at 54×96). The opening shot and the drop shot get the strongest moments, lively moments go where the song is loud and calm ones where it's quiet, and footage is not reused until a clip runs out | Unit tests; browser test with a clip whose sharp, lively part is in the middle: the opening shot comes from that part, and 95% of it is used before weaker parts |
+| Manual control | Trim a clip | **Shots tab:** tap any shot to choose its clip and the exact part (live loop of the part, a bar showing the clip's best moments). Picks survive Remix and are saved with the draft; "Let stylr pick" undoes one | Browser test: the picked part appears frame-exact in the export, stays after Remix and reopening |
+| Live preview | Shots started from a seek at the cut, so each began frozen for a few frames; slow phones froze 6.6–11% of frames | Each shot's video starts just before its cut and is only re-seeked when it drifts more than 0.6 s: **1.0–2.4%** frozen frames with the CPU slowed 4× (0% unslowed) | Barcode clips played in the preview and read back from the canvas |
+| Export bitrate | 12 Mbps (16 at 60 fps, 6 at 720p) | **16 Mbps** (24 at 60 fps, 8 at 720p) | Measured ~15 Mbps on a 15 s export |
 
 ## What would make it better still
 
@@ -112,6 +129,9 @@ regular tracker's beats ran 20–35 ms late.
 
 ### 2. Better shots, not just better timing
 
+**Status: the best-moment picker shipped in version 14** (sharpness, exposure, contrast and
+motion; no face detection yet), with the Shots tab for choosing parts by hand.
+
 - **Pick each clip's best moment.** Score candidate windows on-device: motion energy from
   frame differences, sharpness (Laplacian variance), exposure, and face presence. Put
   high-motion shots on loud beats and calm shots in quiet parts. A light version needs
@@ -123,6 +143,10 @@ regular tracker's beats ran 20–35 ms late.
   using coarse optical flow at the cut.
 
 ### 3. Speed ramps and faster-than-real-time export
+
+**Status: the decoder side shipped in version 14**: exports decode the clips themselves, so
+they are exact at any frame rate on any phone and no longer tied to real time. Speed ramps
+and freeze frames on the beat are still to do.
 
 The video *decoder* side of WebCodecs (Safari 16.4+) would let stylr decode frames itself
 instead of playing `<video>` elements in real time. That enables:

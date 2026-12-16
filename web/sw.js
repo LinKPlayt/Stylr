@@ -7,7 +7,7 @@
 // The AI beat model and its runtime (~25 MB) are kept apart from the versioned cache: downloaded
 // on first use only, then kept through app updates. Their file names carry their version, so a
 // new model or runtime is a new name (and the old one is cleared out).
-const CACHE = 'stylr-v13';
+const CACHE = 'stylr-v14';
 const MODELS = 'stylr-models';
 const MODEL_FILES = [
   'vendor/ort-1.31.1/ort.wasm.min.mjs', 'vendor/ort-1.31.1/ort-wasm-simd-threaded.mjs', 'vendor/ort-1.31.1/ort-wasm-simd-threaded.wasm',
@@ -17,7 +17,7 @@ const modelUrls = new Set(MODEL_FILES.map((f) => new URL(f, self.registration.sc
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'quotes.json',
   'js/app.js', 'js/audio.js', 'js/beat.js', 'js/drafts.js', 'js/engine.js', 'js/exporter.js', 'js/fx.js', 'js/looks.js', 'js/music.js',
-  'js/media.js', 'js/neural.js', 'js/neural-core.js', 'js/neural-worker.js', 'js/planner.js', 'js/probe.js', 'js/quotes.js', 'js/text.js',
+  'js/media.js', 'js/moments.js', 'js/neural.js', 'js/neural-core.js', 'js/neural-worker.js', 'js/planner.js', 'js/probe.js', 'js/quotes.js', 'js/text.js',
   'js/transitions.js', 'js/version.js',
   'vendor/mediabunny.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',

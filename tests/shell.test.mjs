@@ -16,9 +16,10 @@ test('the service worker precaches every app module (so the app opens offline an
   }
 });
 
-// Loaded on demand (exporting; the AI beat check after a song is read), so not preloaded; still
+// Loaded on demand (exporting; finding clips' best moments; the AI beat check after a song is
+// read), so not preloaded; still
 // precached for offline use.
-const LAZY = ['js/exporter.js', 'js/neural.js', 'js/neural-core.js', 'js/neural-worker.js'];
+const LAZY = ['js/exporter.js', 'js/moments.js', 'js/neural.js', 'js/neural-core.js', 'js/neural-worker.js'];
 
 test('index.html preloads every module the app starts with', () => {
   for (const m of modules.filter((x) => !LAZY.includes(x))) assert.ok(html.includes(`rel="modulepreload" href="${m}"`), `${m} not preloaded`);

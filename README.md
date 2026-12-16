@@ -13,6 +13,9 @@ no accounts, no cost. Your videos never leave your phone: all editing happens on
 
 - 🔎 **Any song:** search millions of songs by name or artist as you type: full-length songs from Audius, plus 30-second previews of everything else, with your recently used songs one tap away (free 30-second previews, looped on the beat to fill 45s edits), import any audio file, or take the sound from any video (saved TikToks/Reels, screen recordings)
 - 🎵 Finds the beat of your song (to within a couple of milliseconds) and cuts your clips right on it, on the bar (beats 1 and 3), with a cut exactly on the drop. On iOS 26 and newer every frame is rendered for its exact moment, so cuts land within half a frame of the beat in the saved video; on older iPhones the first export measures your phone's recording delay once instead. It starts the song a few seconds before the drop so the payoff comes early (or drag along the song's energy wave to choose your own start, snapped to a downbeat)
+- 🎞️ **Smooth, full-quality exports:** every frame of the saved video is made from your original footage at its exact moment, at the clip's real speed: no frozen frames, no stutter, no slowed-down shots, even on a slower phone (it just takes a little longer)
+- ✨ **Best moments:** stylr looks through each clip on your phone (sharpness, light, contrast, movement) and cuts from the best parts: the strongest moment opens the edit, lively moments land where the song gets loud, calm ones in quiet parts, and no moment is used twice
+- 🎯 **Shots:** tap any shot to choose its clip and the exact part yourself, with a live loop of that part and a bar showing where the best moments are, or let stylr pick again. Your picks stay when you remix
 - 🌀 Real transitions that move with the music: whip pans, push-ins, spins, flashes on the drop, soft dissolves in quiet parts and the odd glitch accent, with motion blur. **Smart** (mostly crisp cuts, accents on phrases), **Smooth** (a move on every cut), **Soft** (dissolves) or **Cuts only**
 - ✂️ **Auto** cut speed (faster cuts when the song gets loud, slower in quiet parts) or Chill / Steady / Hype, 15 / 30 / 45 second edits that loop cleanly, shuffled or in the order you added them
 - 📷 Mix in photos for a photo dump: each one slowly zooms while it's on screen
@@ -110,10 +113,12 @@ stylr shows quotes from its built-in library instead.
 4. **Pick a quote:** from the library, start from a template, write your own, or tap
    **Generate ideas**.
 5. **Preview:** tap to play or pause (it carries on where it stopped), drag along the bar
-   under the video to jump to any moment, drag the text to move it. The tabs change cuts & effects, text
-   style, the song's start point, and export quality. **Remix** re-cuts the same clips a new way.
-6. **Export:** keep stylr open on screen while it renders (it plays the edit in real time,
-   so a 15s edit takes about 15s). Then tap **Save to Photos / Share**, and copy a caption.
+   under the video to jump to any moment, drag the text to move it. The tabs change cuts & effects,
+   the shots (tap one to choose its clip and part), text style, the song's start point, and export
+   quality. **Remix** re-cuts the same clips a new way.
+6. **Export:** keep stylr open on screen while it renders: every frame is made from your
+   original clips, so it can take a little longer than the edit itself. Then tap
+   **Save to Photos / Share**, and copy a caption.
 
 ## Good to know
 
@@ -130,8 +135,14 @@ stylr shows quotes from its built-in library instead.
   frame-exact, so this shouldn't happen. On older versions the first export measures your
   phone's recording delay. If you changed phones or iOS, tap **More → Re-tune beat sync**
   and the next export starts fresh.
-- **60 fps:** if your phone can't render 60 fps in time, stylr tells you and saves that
-  video (and later ones) at 30 fps. Re-tune beat sync lets it try 60 again.
+- **Exports take a little while:** frames are made one by one from your original footage
+  rather than recorded off the screen, so the video is smooth whatever your phone's speed;
+  60 fps takes about twice as long as 30. On iPhones before iOS 26, a video with the song
+  in it is still recorded as it plays (in real time).
+- **Best moments:** after you add clips, stylr looks through them in the background (a few
+  seconds per clip; the edit works the whole time) and then cuts from their best parts. It
+  judges sharpness, light and movement, not faces or what's happening, so if it picks a part
+  you don't like, open the **Shots** tab and choose it yourself.
 - **AI beat check:** needs iOS 16.4 or newer (older versions keep the regular beat finder).
   The first song after installing downloads the model once (about 11 MB, kept on the phone
   through updates); a 3-minute song takes a short while to check in the background, and
@@ -149,7 +160,8 @@ web/                 The app (plain HTML/CSS/JavaScript, no build step)
   js/app.js          Screens, state, import/export
   js/beat.js         Beat & tempo detection
   js/neural*.js      AI beat check: log-mel front end, worker running the model, post-processing
-  js/planner.js      Beat-synced edit planner
+  js/planner.js      Beat-synced edit planner (picks the best part of a clip for each shot)
+  js/moments.js      Finds each clip's best moments (sharpness, light, movement)
   js/engine.js       Plays the edit on a canvas; renders exports frame by frame (or records it)
   js/exporter.js     Frame-exact MP4 export with WebCodecs (loaded on demand)
   js/transitions.js  Music-aware transitions (whip, zoom, spin, flash, dissolve, glitch)
@@ -163,7 +175,7 @@ web/                 The app (plain HTML/CSS/JavaScript, no build step)
   js/drafts.js       Autosave (IndexedDB) and saved quotes
   js/quotes.js       Quote library, AI ideas and captions
   quotes.json        Built-in quotes
-  vendor/mediabunny.js  MP4 muxer (Mediabunny, MPL-2.0; licence alongside)
+  vendor/mediabunny.js  MP4 export and clip decoding (Mediabunny, MPL-2.0; licence alongside)
   vendor/ort-1.31.1/    onnxruntime-web, WebAssembly build (Microsoft, MIT; licence alongside)
   models/            Beat This! small model, ONNX (CPJKU, MIT; licence and provenance alongside)
   sw.js, manifest    Home Screen app, offline support, /media/ range server for clips

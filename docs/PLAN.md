@@ -50,11 +50,18 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 - **beat.js**: spectral-flux onsets → autocorrelation tempo (biased to ~120 BPM) →
   dynamic-programming beat tracker → downbeats from kick-drum energy → loudest section picker.
 - **planner.js**: pure and deterministic (same seed = same edit; Remix = new seed). Cuts on
-  beats, held hook shot, no clip twice in a row, slow-mo for short clips, punchline reveal
+  beats, held hook shot, no clip twice in a row, the best part of each clip at real speed (a
+  shot longer than its clip is split on a beat), punchline reveal
   on a downbeat.
 - **engine.js**: real-time playback. Each shot's video is pre-seeked during the previous
-  shot so cuts are instant; the music's audio clock drives timing so video and sound stay
-  in sync. Export = the same playback, recorded.
+  shot and starts just before its cut, so cuts are instant and never open on a frozen frame;
+  the music's audio clock drives timing so video and sound stay in sync.
+- **exporter.js** (version 14): the export decodes each clip itself (WebCodecs, through
+  Mediabunny) and draws every output frame from the exact frame of footage, so the video is
+  smooth whatever the phone's speed. Phones without WebCodecs encoding record the playback
+  instead.
+- **moments.js** (version 14): measures each clip's sharpness, light, contrast and movement
+  in the background; the planner cuts from the best parts.
 - **Tests**: 18 automated tests (beat detection, planner, AI endpoint), plus a full
   browser run-through (import → analyze → quote → preview → export, with every exported
   shot checked against the plan).
@@ -91,7 +98,9 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 - [x] Frame-exact export (WebCodecs, iOS 26+): cuts within half a frame of the beat; 1080p 60 fps
 - [x] Instant, offline app shell (cache-first service worker, preloaded and minified modules)
 - [x] AI beat/downbeat check (Beat This! small, on-device, in the background; undo with one tap)
-- [ ] Best-moment picker: skip blurry/dark/static parts of clips (on-device frame analysis)
+- [x] Best-moment picker: skip blurry/dark/static parts of clips (on-device frame analysis)
+- [x] Shots tab: choose any shot's clip and part by hand (kept through Remix)
+- [x] Smooth export: every frame from decoded footage at real speed (no freezes, no slow motion)
 - [ ] Keep the face centered when cropping landscape clips (on-device face detection)
 - [ ] Optional: mix the clips' original audio (voice) under the music
 
@@ -111,7 +120,8 @@ a 1080×1920 video you can save to Photos or share straight to TikTok/Instagram.
 
 | Limit | Mitigation |
 |---|---|
-| Export is real-time (a 45s edit takes about 45s) and the screen must stay on | Progress bar, screen wake lock, clear "keep stylr open" message |
+| Export renders every frame from the original footage (can take longer than the edit on slow phones) and the screen must stay on | Progress bar, screen wake lock, clear "keep stylr open" message |
+| HEVC iPhone clips: decoding them with WebCodecs in Safari isn't verified on a real phone | Clips that can't be decoded are read by seeking a video element frame by frame (slower, still exact) |
 | Safari stops rendering if you switch apps mid-export | Export is cancelled cleanly with a message; just tap Export again |
 | Apple Music/Spotify app songs are DRM-locked | Song search with free 30s previews (looped on the beat), any audio file, or sound from any video |
 | iOS Safari blob-URL video bugs (events not firing, no frames after load()) | Three loading strategies (blob URL, service-worker range server, srcObject) + MP4/MOV header parsing; clips kept even before the first frame decodes |

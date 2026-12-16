@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { gridAnalysis } from '../web/js/beat.js';
-import { PACES, makePlan, segmentIndexAt } from '../web/js/planner.js';
+import { PACES, exportFrames, makePlan, pickFor, segmentIndexAt, shotKey } from '../web/js/planner.js';
 
 const clips = [
   { id: 'a', duration: 8 },
@@ -58,10 +58,92 @@ test('same seed gives the same edit', () => {
   assert.deepEqual(plan({ seed: 7 }), plan({ seed: 7 }));
 });
 
-test('short clips become slow motion', () => {
-  const p = plan({ pace: 'chill', clipList: [{ id: 's', duration: 1.2 }] });
-  assert.ok(p.segments.some((s) => s.sourceDuration < s.timelineDuration - 0.001));
-  assert.ok(p.segments.every((s) => s.sourceDuration <= 1.2));
+test('short clips play at real speed: a long shot is split on a beat instead of slowed down', () => {
+  const p = plan({ pace: 'chill', clipList: [{ id: 's', duration: 1.2 }, { id: 't', duration: 1.4 }] });
+  for (const s of p.segments) {
+    assert.ok(Math.abs(s.sourceDuration - s.timelineDuration) < 1e-9, `shot at ${s.timelineStart} is slowed`);
+    assert.ok(s.sourceStart + s.sourceDuration <= (s.clipId === 's' ? 1.2 : 1.4) + 1e-9);
+  }
+  for (const s of p.segments.slice(1)) assert.ok(p.beatTimes.some((b) => Math.abs(b - s.timelineStart) < 1e-6), `cut at ${s.timelineStart} is off the beat`);
+});
+
+test('video is never slowed down or frozen when there is footage for it', () => {
+  for (let seed = 0; seed < 40; seed++) {
+    for (const pace of Object.keys(PACES)) {
+      const p = makePlan({ clips: [{ id: 'a', duration: 3 }, { id: 'b', duration: 2.2 }, { id: 'p', duration: 8, photo: true }], analysis: gridAnalysis(90, 60), targetLength: 30, beatsPerCut: PACES[pace].beatsPerCut, seed });
+      for (const s of p.segments) assert.ok(Math.abs(s.sourceDuration - s.timelineDuration) < 1e-9, `${pace}/${seed}: ${JSON.stringify(s)}`);
+    }
+  }
+});
+
+test('shots of one clip use different footage while there is enough', () => {
+  for (let seed = 0; seed < 20; seed++) {
+    const p = makePlan({ clips: [{ id: 'a', duration: 30 }, { id: 'b', duration: 30 }], analysis: gridAnalysis(120, 60), targetLength: 15, beatsPerCut: 2, seed });
+    for (const id of ['a', 'b']) {
+      const parts = p.segments.filter((s) => s.clipId === id).map((s) => [s.sourceStart, s.sourceStart + s.sourceDuration]).sort((x, y) => x[0] - y[0]);
+      for (let i = 1; i < parts.length; i++) assert.ok(parts[i][0] >= parts[i - 1][1] - 0.05, `seed ${seed}: ${id} reuses footage ${JSON.stringify(parts)}`);
+    }
+  }
+});
+
+// A clip whose seconds 6..9 are sharp, bright and lively; blurry and dark elsewhere.
+function momentsClip(id, duration, good) {
+  const step = 0.25, n = Math.ceil(duration / step);
+  const at = (i) => { const t = i * step; return t >= good[0] && t < good[1]; };
+  return {
+    id, duration,
+    moments: {
+      step,
+      sharp: Array.from({ length: n }, (_, i) => (at(i) ? 900 : 60)),
+      bright: Array.from({ length: n }, (_, i) => (at(i) ? 130 : 25)),
+      contrast: Array.from({ length: n }, (_, i) => (at(i) ? 60 : 12)),
+      motion: Array.from({ length: n }, (_, i) => (at(i) ? 30 : 2)),
+    },
+  };
+}
+
+test('the best moments are chosen: the opening shot comes from the best part of the best clip', () => {
+  const clips = [momentsClip('good', 20, [6, 9]), momentsClip('dull', 20, [30, 31])];
+  for (let seed = 1; seed <= 10; seed++) {
+    const p = makePlan({ clips, analysis: gridAnalysis(120, 60), targetLength: 15, beatsPerCut: 2, seed });
+    const first = p.segments[0];
+    assert.equal(first.clipId, 'good', `seed ${seed}`);
+    assert.ok(first.sourceStart >= 6 - 0.3 && first.sourceStart + first.sourceDuration <= 9 + 0.3, `seed ${seed}: ${first.sourceStart}`);
+  }
+});
+
+test('shots you pick yourself are kept, also after a remix', () => {
+  const base = plan({ seed: 5 });
+  const cut = base.segments[3];
+  const other = clips.find((c) => c.id !== cut.clipId && c.duration > cut.timelineDuration + 1);
+  const overrides = { [shotKey(cut.timelineStart)]: { clipId: other.id, sourceStart: 1.25 } };
+  for (const seed of [5, 6, 7]) {
+    const p = makePlan({ clips, analysis: gridAnalysis(120, 60), targetLength: 15, beatsPerCut: 2, seed, overrides });
+    const s = p.segments.find((x) => Math.abs(x.timelineStart - cut.timelineStart) < 1e-9);
+    assert.equal(s.clipId, other.id);
+    assert.equal(s.sourceStart, 1.25);
+    assert.equal(s.sourceDuration, s.timelineDuration);
+  }
+  // the beats move a hair (e.g. the AI beat check): the pick stays with its shot
+  assert.equal(pickFor(overrides, cut.timelineStart + 0.03)?.pick.clipId, other.id);
+  assert.equal(pickFor(overrides, cut.timelineStart + 0.3), null);
+  // a pick past the end of the clip is moved back inside it
+  const late = { [shotKey(cut.timelineStart)]: { clipId: 'b', sourceStart: 99 } };
+  const s = makePlan({ clips, analysis: gridAnalysis(120, 60), targetLength: 15, beatsPerCut: 2, seed: 5, overrides: late }).segments[3];
+  assert.ok(s.sourceStart + s.sourceDuration <= 5 + 1e-9);
+});
+
+test('exportFrames: every frame shows the next source frame at real speed, and blends see both shots', () => {
+  const p = makePlan({ clips, analysis: gridAnalysis(120, 60), targetLength: 15, beatsPerCut: 2, seed: 3, transitions: 'soft' });
+  const frames = exportFrames(p, 30, new Map(clips.map((c) => [c.id, c.duration])));
+  assert.equal(frames.length, Math.round(p.duration * 30));
+  for (let k = 1; k < frames.length; k++) {
+    const [a, b] = [frames[k - 1].cur, frames[k].cur];
+    if (a.seg === b.seg) assert.ok(Math.abs(b.time - a.time - 1 / 30) < 1e-9, `frame ${k} doesn't advance one frame`);
+  }
+  const blends = frames.filter((f) => f.other);
+  assert.ok(blends.length > 0);
+  for (const f of blends) assert.ok(Math.abs(f.other.seg - f.cur.seg) === 1);
 });
 
 test('punchline reveal lands on a downbeat', () => {
@@ -143,7 +225,7 @@ test('a trimmed clip only uses the part you kept', () => {
       assert.ok(s.sourceStart + s.sourceDuration <= 7 + 1e-9, `ends inside the trim (${s.sourceStart + s.sourceDuration})`);
     }
   }
-  // a very short trim plays in slow motion from its start
+  // a very short trim is still used at real speed (the shot is split to fit it)
   const slow = makePlan({ clips: [{ id: 's', duration: 9, start: 5, end: 5.4 }, { id: 'u', duration: 9 }], analysis: gridAnalysis(60, 20), targetLength: 15, beatsPerCut: 4, seed: 2 });
   for (const s of slow.segments.filter((x) => x.clipId === 's')) {
     assert.ok(s.sourceStart >= 5 - 1e-9 && s.sourceStart + s.sourceDuration <= 5.4 + 1e-9);

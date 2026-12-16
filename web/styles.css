@@ -245,3 +245,19 @@ button:disabled { opacity: 0.35; cursor: default; }
 .trim-row input { width: 100%; accent-color: var(--pink); }
 .trim .row { margin: 8px 0; }
 .clip .move .trim-btn { font-size: 18px; }
+
+/* Shots: pick a shot's clip and part yourself */
+.shots { display: flex; gap: 6px; overflow-x: auto; padding: 6px 2px 8px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+.shot { flex: 0 0 50px; height: 72px; border-radius: 10px; background: #222 center / cover no-repeat; position: relative; color: #fff; font-weight: 800; border: 2px solid transparent; scroll-snap-align: start; padding: 0; }
+.shot span { position: absolute; top: 4px; left: 6px; font-size: 13px; text-shadow: 0 1px 3px #000; }
+.shot small { position: absolute; bottom: 4px; right: 5px; font-size: 10px; font-weight: 700; text-shadow: 0 1px 3px #000; }
+.shot.now { border-color: #fff; }
+.shot.picked::after { content: '★'; position: absolute; top: 3px; right: 5px; font-size: 12px; color: var(--pink); text-shadow: 0 1px 3px #000; }
+.sheet > .shot-clips { display: flex; flex-direction: row; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; }
+.shot-clip { flex: 0 0 44px; height: 62px; border-radius: 9px; background: #222 center / cover no-repeat; border: 2px solid transparent; padding: 0; }
+.shot-clip.on { border-color: var(--pink); }
+.shot-clip:disabled { opacity: 0.3; }
+.shot-heat { display: block; width: 100%; height: 10px; border-radius: 5px; background: var(--card); }
+/* the shot as it will look in the edit: cropped to fill 9:16 */
+.shot-sheet > .trim-stage { align-items: center; }
+.shot-sheet .trim-stage video, .shot-sheet .trim-stage img { display: block; width: auto; height: 34dvh; aspect-ratio: 9 / 16; max-height: none; object-fit: cover; }

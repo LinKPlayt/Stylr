@@ -361,9 +361,9 @@ function photoThumbnail(photo) {
   }
 }
 
-/** Slow zoom (and a little drift) for a photo at its current time. */
-export function kenBurns(photo) {
-  const p = Math.min(1, Math.max(0, photo.currentTime / PHOTO_SECONDS));
+/** Slow zoom (and a little drift) for a photo at its current time (or a given one). */
+export function kenBurns(photo, time = photo.currentTime) {
+  const p = Math.min(1, Math.max(0, time / PHOTO_SECONDS));
   const scale = 1.02 + 0.1 * p;
   return { scale, dx: photo.pan * (p - 0.5) * 0.04, dy: -0.015 * p };
 }

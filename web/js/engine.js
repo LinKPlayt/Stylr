@@ -1,5 +1,8 @@
-// Plays an edit plan in real time onto a canvas (video + quote) with the music, and records
-// it with MediaRecorder. Real-time rendering is what Safari on iPhone supports reliably.
+// Plays an edit plan in real time onto a canvas (video + quote) with the music: the preview.
+// Each shot's video starts a moment before its cut, so it is already moving when it appears.
+// Exports draw the same picture frame by frame from decoded footage (renderFrame, driven by
+// exporter.js); where the phone can't encode video itself, record() captures the live playback
+// with MediaRecorder instead.
 import { fxAt } from './fx.js';
 import { applyLook } from './looks.js';
 import { kenBurns, settle } from './media.js';
@@ -8,6 +11,7 @@ import { CANVAS_W, drawOverlay, drawSafeZones } from './text.js';
 import { NEEDS_OTHER, drawShots, transitionAt } from './transitions.js';
 
 let audioCtx = null;
+const PREROLL = 0.3; // seconds a shot's video starts before its cut
 
 export function audioContext() {
   if (!audioCtx) {
@@ -185,14 +189,14 @@ export class Engine {
     if (this.recording || !(from > 0) || from >= duration - 0.1) from = 0;
     this.loop = loop;
     this.segIndex = -1;
+    this.prerolled = null;
     this.current = null;
     const lead = 0.12;
     this._enterSegment(segmentIndexAt(this.plan, from), from, false);
 
     const ctx = audioContext();
     // Exports only ever contain the song; the metronome is a preview aid.
-    // Exact exports mix the song separately, so nothing plays out loud while they render.
-    const buffer = this.exact ? null : this.audioBuffer ?? (this.recording ? null : this.clickBuffer);
+    const buffer = this.audioBuffer ?? (this.recording ? null : this.clickBuffer);
     this.useAudioClock = Boolean(buffer) && ctx.state === 'running';
     if (buffer) {
       const source = ctx.createBufferSource();
@@ -287,43 +291,16 @@ export class Engine {
   }
 
   /**
-   * Renders the edit frame by frame for an exact export: frame k is drawn for the middle of the
-   * time it's on screen ((k + ½) / fps) and handed to `addFrame` stamped k / fps, so a cut shows
-   * up within half a frame of its beat. The videos play in real time (the only way iPhones decode
-   * them smoothly), so this takes as long as the edit.
-   * @param {{fps: number, addFrame: (timestamp: number, duration: number) => void, onProgress?: (f: number) => void}} options
+   * Draws edit time t of an export from given footage (decoded frames, not the playing videos):
+   * `cur` is the shot on screen, `other` the shot on the other side of a cut during a blend.
+   * Footage: {sample} (a decoded frame), {image, width, height} (e.g. a paused video), or
+   * {photo, time}. Missing footage keeps the previous frame.
    */
-  recordExact({ fps, addFrame, onProgress }) {
-    if (!this.plan) return Promise.reject(new Error('Nothing to export yet.'));
-    return new Promise((resolve, reject) => {
-      this.exact = { fps, addFrame, next: 0, total: Math.max(1, Math.round(this.plan.duration * fps)), resolve, reject };
-      this.onProgress = onProgress;
-      this.cancelled = false;
-      this.recording = true;
-      this.play({ loop: false });
-    }).finally(() => {
-      this.exact = null;
-      this.recording = false;
-      this.onProgress = null;
-    });
-  }
-
-  /** Emits every exact-export frame that's due by time t. */
-  _exactFrames(t) {
-    const x = this.exact;
-    const { duration } = this.plan;
-    while (x.next < x.total && x.next / x.fps <= t) {
-      const k = x.next++;
-      this._renderAt(Math.min(duration - 0.001, (k + 0.5) / x.fps));
-      x.addFrame(k / x.fps, 1 / x.fps);
-    }
-    this.onProgress?.(x.next / x.total);
-    if (x.next >= x.total) {
-      this.stop();
-      x.resolve();
-      return true;
-    }
-    return false;
+  renderFrame(t, cur, other = null) {
+    this.lastT = t;
+    if (cur) this._paint(cur, this.frameCanvas, this.frameCtx);
+    const live = Boolean(other) && this._paint(other, this.otherCanvas, this.otherCtx);
+    this._composite(t, live);
   }
 
   /**
@@ -407,15 +384,9 @@ export class Engine {
     }
   }
 
-  /** Stops an export in progress. An exact export rejects with `error` (or "interrupted"). */
-  cancelRecording(error) {
-    if (this.exact) {
-      this.cancelled = true;
-      const { reject } = this.exact;
-      this.stop();
-      reject(error ?? new Error('Export was interrupted. Keep stylr open on screen while it renders.'));
-      return;
-    }
+  /** Stops an export in progress. */
+  cancelRecording() {
+    this.cancelled = true; // an offline export checks this between frames
     if (!this.recorder) return;
     this.cancelled = true;
     this._finishRecording();
@@ -435,11 +406,6 @@ export class Engine {
     const { duration } = this.plan;
 
     if (this.recorder && this.recorder.state === 'inactive' && t >= 0) this.recorder.start();
-    if (this.exact) {
-      if (t >= 0 && this._exactFrames(t)) return;
-      this.raf = requestAnimationFrame(this._tick);
-      return;
-    }
 
     if (t >= duration) {
       if (this.loop) { this.play({ loop: true }); return; }
@@ -467,20 +433,23 @@ export class Engine {
     const i = segmentIndexAt(this.plan, t);
     if (i !== this.segIndex) this._enterSegment(i, t, true);
     const el = this.current;
+    const seg = this.plan.segments[i];
     if (el && !el.photo) {
-      // Never play past the shot's footage (e.g. a trimmed clip slowed down less than asked,
+      // Never play past the shot's footage (e.g. a tiny trimmed clip slowed down less than asked,
       // since browsers can't play slower than 0.5×): hold its last frame instead.
-      const seg = this.plan.segments[i];
       const endAt = seg.sourceStart + seg.sourceDuration;
       if (el.currentTime >= endAt - 0.02) {
         if (!el.paused) el.pause();
         if (el.currentTime > endAt + 0.05) { try { el.currentTime = Math.max(seg.sourceStart, endAt - 0.03); } catch {} }
       } else if (el.paused && this.playing && this.time >= 0) {
         el.play().catch(() => {});
+      } else if (this.playing && !el.paused && !el.seeking) {
+        this._keepInSync(el, seg, t);
       }
     } else if (el && el.paused && this.playing && this.time >= 0) {
       el.play().catch(() => {});
     }
+    if (this.playing) this._preroll(i, t);
     this._captureVideo(this.current);
     this._composite(t);
     // Tell the app when a shot is waiting for its video (shows "Loading…").
@@ -504,7 +473,10 @@ export class Engine {
     if (this.current && this.current !== el) this.current.pause();
     const rate = seg.sourceDuration / seg.timelineDuration;
     const expected = seg.sourceStart + (t - seg.timelineStart) * rate;
-    if (Math.abs(el.currentTime - expected) > 0.12) el.currentTime = expected;
+    // A pre-rolled shot that started a little late catches up by playing faster (a seek would
+    // freeze it); anything else that's off is seeked.
+    const behind = expected - el.currentTime;
+    if (!(this.prerolled === i && !el.paused && behind > -0.05 && behind < PREROLL + 0.1) && Math.abs(behind) > 0.12) el.currentTime = expected;
     el.playbackRate = Math.min(2, Math.max(0.5, rate));
     if (play) el.play().catch(() => {});
     this.current = el;
@@ -514,28 +486,66 @@ export class Engine {
     const nextEl = this.segmentVideos[i + 1];
     if (next && nextEl && nextEl !== el) {
       nextEl.pause();
-      nextEl.currentTime = next.sourceStart;
+      // A little before its first frame, for the pre-roll (see _preroll).
+      nextEl.currentTime = Math.max(0, next.sourceStart - PREROLL * (next.sourceDuration / next.timelineDuration));
+      if (this.prerolled === i + 1) this.prerolled = null;
     }
+  }
+
+  /**
+   * Re-syncs a shot only if it's far off the song's clock: small offsets (a pre-rolled shot that
+   * started a moment late) stay, since fixing them means a seek (a visible stutter) or a speed-up.
+   */
+  _keepInSync(el, seg, t) {
+    const drift = el.currentTime - (seg.sourceStart + (t - seg.timelineStart) * (seg.sourceDuration / seg.timelineDuration));
+    if (Math.abs(drift) > 0.6) el.currentTime -= drift;
+  }
+
+  /**
+   * Starts the next shot's video a moment before its cut (it was pre-seeked to just before its
+   * first frame when this shot began), so it's already moving at the cut: a video started on the
+   * cut shows its first frame late, then runs behind the music.
+   */
+  _preroll(i, t) {
+    const next = this.plan.segments[i + 1];
+    const el = this.segmentVideos[i + 1];
+    if (!next || !el || el === this.current || el.photo || this.prerolled === i + 1 || el.seeking || el.readyState < 2) return;
+    const seg = this.plan.segments[i];
+    const left = seg.timelineStart + seg.timelineDuration - t;
+    const rate = next.sourceDuration / next.timelineDuration;
+    if (left > (next.sourceStart - el.currentTime) / rate) return;
+    this.prerolled = i + 1;
+    el.playbackRate = Math.min(2, Math.max(0.5, rate));
+    el.play().catch(() => {});
   }
 
   /** Copies the current video frame (cropped to fill 9:16) into the frame buffer. */
   _captureVideo(el, canvas = this.frameCanvas, ctx = this.frameCtx) {
     if (!el || el.readyState < 2 || !el.videoWidth) return false; // keep the last good frame
+    return this._paint(el.photo ? { photo: el, time: el.currentTime } : { image: el, width: el.videoWidth, height: el.videoHeight }, canvas, ctx);
+  }
+
+  /** Draws footage cropped to fill the 9:16 frame, then grades it. */
+  _paint(src, canvas, ctx) {
     const { width: W, height: H } = canvas;
     let draw;
-    if (el.photo) {
+    if (src.photo) {
       // Photos are already 9:16; zoom in slowly while they're on screen.
-      const kb = kenBurns(el);
+      const kb = kenBurns(src.photo, src.time);
       const w = W * kb.scale, h = H * kb.scale;
       const x = (W - w) / 2 + kb.dx * W, y = (H - h) / 2 + kb.dy * H;
-      draw = () => ctx.drawImage(el.img, x, y, w, h);
+      draw = () => ctx.drawImage(src.photo.img, x, y, w, h);
+    } else if (src.sample) {
+      draw = () => src.sample.drawWithFit(ctx, { fit: 'cover' }); // applies the phone's rotation too
     } else {
-      const vw = el.videoWidth, vh = el.videoHeight;
+      const vw = src.width, vh = src.height;
       const scale = Math.max(W / vw, H / vh);
       const sw = W / scale, sh = H / scale;
-      draw = () => ctx.drawImage(el, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H);
+      draw = () => ctx.drawImage(src.image, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H);
     }
     try {
+      // Exports scale with the best filter (sharper detail from 4K footage); previews stay light.
+      ctx.imageSmoothingQuality = this.recording ? 'high' : 'low';
       draw();
       applyLook(ctx, W, H, this.look, draw);
       return true;
@@ -558,7 +568,7 @@ export class Engine {
     return this.otherValid?.index === tr.index && this.otherValid.side === side ? tr : null;
   }
 
-  _composite(t) {
+  _composite(t, liveOther = false) {
     const { ctx, canvas } = this;
     const W = canvas.width, H = canvas.height;
     const fx = fxAt(t, this.fx, this.cutTimes ?? [], this.plan?.downbeatTimes ?? []);
@@ -569,7 +579,9 @@ export class Engine {
       ctx.fillRect(0, 0, W, H);
       ctx.setTransform(fx.scale, 0, 0, fx.scale, W / 2 - (W / 2) * fx.scale + fx.dx * k, H / 2 - (H / 2) * fx.scale + fx.dy * k);
     }
-    drawShots(ctx, W, H, this.frameCanvas, this.otherCanvas, this._transitionAt(t), t);
+    const tr = liveOther ? transitionAt(this.plan.segments, t, segmentIndexAt(this.plan, t)) : this._transitionAt(t);
+    ctx.imageSmoothingQuality = this.recording ? 'high' : 'low';
+    drawShots(ctx, W, H, this.frameCanvas, this.otherCanvas, tr, t);
     if (fx.scale !== 1 || fx.dx || fx.dy) ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (fx.flash > 0) {
       ctx.fillStyle = `rgba(255,255,255,${fx.flash})`;
@@ -584,6 +596,8 @@ export class Engine {
 
   _stopPlayback() {
     cancelAnimationFrame(this.raf);
+    if (this.prerolled != null) this.segmentVideos?.[this.prerolled]?.pause();
+    this.prerolled = null;
     if (this.stalled) { this.stalled = false; this.onStall?.(false); }
     if (this.source) {
       try { this.source.stop(); } catch {}

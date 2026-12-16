@@ -7,7 +7,7 @@ import { LOOK_OPTIONS } from './looks.js';
 import { APP_VERSION } from './version.js';
 import { PHOTO_SECONDS, cloneVideo, disposeVideo, dropWorkerMedia, grabThumbnail, isImageFile, loadPhoto, loadVideo } from './media.js';
 import { MAX_SOUND_BYTES, SOUND_ACCEPT, fetchPreview, searchSongs, stopPreview, togglePreview } from './music.js';
-import { PACES, makePlan } from './planner.js';
+import { PACES, curveMean, makePlan, momentCurves, pickFor, segmentIndexAt, shotKey } from './planner.js';
 import { TRANSITION_OPTIONS } from './transitions.js';
 import { AI_VIBES, CATEGORIES, generateCaption, generateQuotes, loadLibrary } from './quotes.js';
 import {
@@ -72,6 +72,7 @@ const state = {
   saved: drafts.loadSavedQuotes(),
   exportFile: null,
   captions: null,
+  shots: {}, // shots you picked yourself: shotKey(start) -> { clipId, sourceStart }
 };
 
 const engine = new Engine($('canvas'));
@@ -178,7 +179,7 @@ function saveMetaNow() {
   if (!draftsEnabled || !state.clips.length) return Promise.resolve();
   return drafts.saveMeta({
     savedAt: Date.now(),
-    clips: state.clips.map((c) => ({ id: c.id, name: c.name, start: c.start, end: c.end })),
+    clips: state.clips.map((c) => ({ id: c.id, name: c.name, start: c.start, end: c.end, moments: c.moments ?? undefined })),
     sound: state.sound ? {
       name: state.sound.name, artist: state.sound.artist, artwork: state.sound.artwork, kind: state.sound.kind,
       id: state.sound.id, clipId: state.sound.clipId, full: Boolean(state.sound.full), baseAnalysis: state.sound.baseAnalysis, beatFixes: state.sound.beatFixes ?? [],
@@ -187,6 +188,7 @@ function saveMetaNow() {
     settings: {
       length: state.length, pace: state.pace, manualBpm: state.manualBpm, musicStart: state.musicStart,
       style: state.style, transitions: state.transitions, fx: state.fx, look: state.look, order: state.order, quality: state.quality, exportAudio: state.exportAudio, seed: state.seed,
+      shots: state.shots,
     },
     quote: state.quote,
   }).catch(draftWarn);
@@ -224,13 +226,15 @@ async function resumeDraft({ screen = 'editor' } = {}) {
   try {
     const meta = await drafts.loadMeta();
     resetEdit();
-    for (const { id, name, start, end } of meta.clips) {
+    for (const { id, name, start, end, moments } of meta.clips) {
       const blob = await drafts.getMedia(id);
       if (!blob) continue;
       try {
         const clip = await loadClip(blob, { id, name });
         if (!clip.photo && Number.isFinite(start) && Number.isFinite(end) && end - start >= MIN_TRIM) Object.assign(clip, { start, end });
+        if (moments?.step > 0) clip.moments = moments;
         state.clips.push(clip);
+        findMoments(clip); // saved before it was measured (or by an older version)
       } catch {}
     }
     if (meta.sound) {
@@ -252,6 +256,7 @@ async function resumeDraft({ screen = 'editor' } = {}) {
     }
     Object.assign(state, meta.settings ?? {});
     state.style = { ...DEFAULT_STYLE, ...(meta.settings?.style ?? {}) };
+    state.shots = meta.settings?.shots && typeof meta.settings.shots === 'object' ? meta.settings.shots : {};
     state.quote = meta.quote ?? null;
     syncControls();
     if (!state.clips.length) throw new Error('no clips');
@@ -261,6 +266,49 @@ async function resumeDraft({ screen = 'editor' } = {}) {
   }
   button.disabled = false;
   refreshResume();
+}
+
+// ---------- best moments ----------
+// Each video is measured in the background after import (moments.js), so the edit can use its
+// best footage. An edit planned before its clips are measured gets their best moments once
+// they are (same cuts, better footage).
+let momentsModule = null;
+const loadMoments = () => (momentsModule ??= import('./moments.js').catch((error) => { momentsModule = null; throw error; }));
+let momentsQueue = Promise.resolve();
+let momentsPending = 0;
+let momentsFound = false;
+let momentsAfterExport = false;
+
+function findMoments(clip) {
+  if (clip.photo || clip.moments !== undefined || clip.measuring) return;
+  clip.measuring = true;
+  momentsPending++;
+  const live = () => state.clips.includes(clip) || removed?.clip === clip;
+  momentsQueue = momentsQueue.then(async () => {
+    if (!live()) return;
+    try {
+      const mod = await loadMoments();
+      if (exporting) mod.pauseMoments(true);
+      const found = await mod.analyzeClip(clip, { isActive: live, video: () => cloneVideo(pool, clip.source) });
+      clip.moments = found ?? null;
+      if (found && state.clips.includes(clip)) { momentsFound = true; saveMetaSoon(); }
+    } catch (error) {
+      clip.moments = null;
+      console.warn('best moments', clip.name, error);
+    }
+  }).finally(() => {
+    clip.measuring = false;
+    if (--momentsPending === 0) momentsDone();
+  });
+}
+
+function momentsDone() {
+  if (!momentsFound) return;
+  if (exporting) { momentsAfterExport = true; return; }
+  momentsFound = false;
+  if (!isEditor() || !state.plan) return; // the editor plans with them when it opens
+  rebuild();
+  toast('✨ Picked the best moments from your clips.');
 }
 
 // ---------- clips ----------
@@ -325,6 +373,7 @@ async function importClips(list) {
       const clip = await loadClip(list[i]);
       state.clips.push(clip);
       saveMedia(clip.id, clip.file);
+      findMoments(clip);
     } catch (error) {
       failed.push(list[i].name || 'file');
       console.warn('clip import failed', list[i].name, list[i].type, list[i].size, error);
@@ -1097,7 +1146,7 @@ async function rebuild({ autoplay = false } = {}) {
   }
   try {
     state.plan = makePlan({
-      clips: state.clips.map((c) => ({ id: c.id, duration: c.duration, photo: Boolean(c.photo), start: c.start, end: c.end })),
+      clips: state.clips.map((c) => ({ id: c.id, duration: c.duration, photo: Boolean(c.photo), start: c.start, end: c.end, moments: c.moments ?? undefined })),
       analysis: effectiveAnalysis(),
       targetLength: state.length,
       beatsPerCut: PACES[state.pace].beatsPerCut,
@@ -1105,6 +1154,7 @@ async function rebuild({ autoplay = false } = {}) {
       musicStart: state.sound ? state.musicStart ?? undefined : undefined,
       ordered: state.order === 'ordered',
       transitions: state.transitions,
+      overrides: state.shots,
     });
   } catch (error) {
     toast(error.message);
@@ -1127,12 +1177,200 @@ async function rebuild({ autoplay = false } = {}) {
   $('edit-info').textContent = `${state.plan.segments.length} cuts · ${state.plan.duration.toFixed(1)}s`;
   $('export-audio-row').hidden = !state.sound; // only songs can be left out
   renderTimeline();
+  renderShots();
   if (state.sound) renderSoundPanel();
   saveMetaSoon();
   if (token !== buildToken) return;
   if (wasPlaying) await startPlayback();
   else await engine.showStill(0);
 }
+
+// ---------- shots: pick any shot's clip and part yourself ----------
+
+function renderShots() {
+  const box = $('shots');
+  box.innerHTML = '';
+  if (!state.plan) return;
+  const byId = new Map(state.clips.map((c) => [c.id, c]));
+  state.plan.segments.forEach((seg, i) => {
+    const clip = byId.get(seg.clipId);
+    const picked = Boolean(pickFor(state.shots, seg.timelineStart));
+    const b = document.createElement('button');
+    b.className = `shot${picked ? ' picked' : ''}`;
+    b.dataset.index = String(i);
+    b.setAttribute('role', 'listitem');
+    if (clip?.thumb) b.style.backgroundImage = `url("${clip.thumb}")`;
+    b.innerHTML = `<span>${i + 1}</span><small>${seg.timelineDuration.toFixed(1)}s</small>`;
+    b.setAttribute('aria-label', `Shot ${i + 1}: ${clip?.name ?? 'clip'}, ${seg.timelineDuration.toFixed(1)} seconds${picked ? ', picked by you' : ''}`);
+    box.appendChild(b);
+  });
+  markShot(engine.stillTime ?? 0);
+}
+
+let markedShot = -1;
+function markShot(t) {
+  if (!state.plan) return;
+  const i = segmentIndexAt(state.plan, t);
+  if (i === markedShot && $('shots').children[i]?.classList.contains('now')) return;
+  markedShot = i;
+  [...$('shots').children].forEach((b, k) => b.classList.toggle('now', k === i));
+}
+
+$('shots').addEventListener('click', (e) => {
+  const b = e.target.closest('.shot');
+  if (b) openShot(Number(b.dataset.index));
+});
+
+let shotEdit = null; // { index, key, length, timelineStart, clipId, start, el, raf }
+
+/** The part of a clip a shot may use: what you kept when trimming (all of it otherwise). */
+function shotRange(clip, length) {
+  const from = Math.max(0, clip.start ?? 0);
+  const to = Math.min(clip.duration, clip.end ?? clip.duration);
+  return { from, last: Math.max(from, to - length), fits: clip.photo || to - from >= length - 1e-6 };
+}
+
+function openShot(index) {
+  const seg = state.plan?.segments[index];
+  if (!seg || exporting) return;
+  closeShot();
+  engine.stop();
+  engine.showStill(seg.timelineStart + Math.min(0.05, seg.timelineDuration / 2));
+  markShot(seg.timelineStart);
+  const current = pickFor(state.shots, seg.timelineStart);
+  const key = current?.key ?? shotKey(seg.timelineStart);
+  shotEdit = { index, key, length: seg.timelineDuration, timelineStart: seg.timelineStart, clipId: null, start: 0, el: null, raf: 0 };
+  $('shot-title').textContent = `Shot ${index + 1} · ${seg.timelineDuration.toFixed(1)}s`;
+  $('shot-auto').hidden = !current;
+  const box = $('shot-clips');
+  box.innerHTML = '';
+  for (const clip of state.clips) {
+    const { fits } = shotRange(clip, seg.timelineDuration);
+    const b = document.createElement('button');
+    b.className = 'shot-clip';
+    b.dataset.id = clip.id;
+    b.disabled = !fits;
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-label', fits ? clip.name : `${clip.name} (too short for this shot)`);
+    if (clip.thumb) b.style.backgroundImage = `url("${clip.thumb}")`;
+    box.appendChild(b);
+  }
+  $('shot-sheet').hidden = false;
+  chooseShotClip(seg.clipId, seg.sourceStart);
+}
+
+function chooseShotClip(id, start) {
+  const clip = state.clips.find((c) => c.id === id);
+  if (!shotEdit || !clip) return;
+  stopShotPreview();
+  const { from, last } = shotRange(clip, shotEdit.length);
+  Object.assign(shotEdit, { clipId: id, start: Math.min(last, Math.max(from, start ?? from)) });
+  [...$('shot-clips').children].forEach((b) => { b.classList.toggle('on', b.dataset.id === id); b.setAttribute('aria-checked', String(b.dataset.id === id)); });
+  const stage = $('shot-stage');
+  stage.innerHTML = '';
+  $('shot-part-row').hidden = Boolean(clip.photo) || last - from < 0.05;
+  if (clip.photo) {
+    const img = document.createElement('img');
+    img.src = clip.thumb ?? '';
+    img.alt = clip.name;
+    stage.appendChild(img);
+    $('shot-info').textContent = 'Photos slowly zoom in while they’re on screen.';
+    return;
+  }
+  const part = $('shot-part');
+  part.min = from.toFixed(2);
+  part.max = last.toFixed(2);
+  part.value = shotEdit.start.toFixed(2);
+  drawShotHeat(clip, from, last);
+  updateShotLabel();
+  const el = cloneVideo(stage, clip.source);
+  el.muted = true;
+  el.playsInline = true;
+  shotEdit.el = el;
+  try { el.currentTime = shotEdit.start; } catch {}
+  el.play().catch(() => {});
+  // Loop just this part, at real speed, the way the shot will play.
+  const loop = () => {
+    if (!shotEdit || shotEdit.el !== el) return;
+    if (el.currentTime >= shotEdit.start + shotEdit.length || el.currentTime < shotEdit.start - 0.3) {
+      try { el.currentTime = shotEdit.start; } catch {}
+      if (el.paused) el.play().catch(() => {});
+    }
+    shotEdit.raf = requestAnimationFrame(loop);
+  };
+  shotEdit.raf = requestAnimationFrame(loop);
+}
+
+/** The clip's best moments along the slider (brighter = better), from its measured moments. */
+function drawShotHeat(clip, from, last) {
+  const canvas = $('shot-heat');
+  const curve = momentCurves(state.clips).get(clip.id);
+  canvas.hidden = !curve;
+  if (!curve) { $('shot-info').textContent = clip.measuring ? 'Finding the best moments of this clip…' : ''; return; }
+  const ctx = canvas.getContext('2d');
+  const { width: W, height: H } = canvas;
+  ctx.clearRect(0, 0, W, H);
+  for (let x = 0; x < W; x++) {
+    const s = from + ((last - from) * x) / Math.max(1, W - 1);
+    const q = curveMean(curve.quality, curve.step, s, s + shotEdit.length);
+    ctx.fillStyle = `rgba(255, 61, 135, ${(0.12 + 0.88 * Math.max(0, Math.min(1, (q - 0.25) / 0.65))).toFixed(3)})`;
+    ctx.fillRect(x, 0, 1, H);
+  }
+  $('shot-info').textContent = 'The brighter the bar, the better that moment looks.';
+}
+
+function updateShotLabel() {
+  const s = shotEdit.start;
+  $('shot-part-label').textContent = `${trimTime(s)} – ${trimTime(s + shotEdit.length)}`;
+}
+
+function stopShotPreview() {
+  if (!shotEdit) return;
+  cancelAnimationFrame(shotEdit.raf);
+  if (shotEdit.el) disposeVideo(shotEdit.el);
+  shotEdit.el = null;
+}
+
+function closeShot() {
+  if (!shotEdit) return;
+  stopShotPreview();
+  shotEdit = null;
+  $('shot-stage').innerHTML = '';
+  $('shot-sheet').hidden = true;
+}
+
+async function applyShot(pick) {
+  if (!shotEdit) return;
+  const { key, timelineStart } = shotEdit;
+  const { [key]: _old, ...rest } = state.shots;
+  state.shots = pick ? { ...rest, [shotKey(timelineStart)]: pick } : rest;
+  closeShot();
+  saveMetaSoon();
+  await rebuild();
+  await engine.showStill(timelineStart + 0.01);
+  markShot(timelineStart);
+  toast(pick ? 'Shot updated.' : 'stylr picks this shot again.');
+}
+
+$('shot-clips').addEventListener('click', (e) => {
+  const b = e.target.closest('.shot-clip');
+  if (b && !b.disabled && shotEdit) chooseShotClip(b.dataset.id, b.dataset.id === shotEdit.clipId ? shotEdit.start : null);
+});
+$('shot-part').addEventListener('input', () => {
+  if (!shotEdit) return;
+  shotEdit.start = Number($('shot-part').value);
+  updateShotLabel();
+  const { el } = shotEdit;
+  if (el) { try { el.currentTime = shotEdit.start; } catch {} if (el.paused) el.play().catch(() => {}); }
+});
+$('shot-done').addEventListener('click', () => {
+  if (!shotEdit?.clipId) return;
+  const clip = state.clips.find((c) => c.id === shotEdit.clipId);
+  applyShot({ clipId: shotEdit.clipId, sourceStart: clip?.photo ? 0 : Math.round(shotEdit.start * 1000) / 1000 });
+});
+$('shot-auto').addEventListener('click', () => applyShot(null));
+$('shot-cancel').addEventListener('click', closeShot);
+$('shot-sheet').addEventListener('click', (e) => { if (e.target === $('shot-sheet')) closeShot(); });
 
 const unlocked = new WeakSet();
 function unlockVideos() {
@@ -1161,7 +1399,11 @@ engine.onStall = (stalled) => {
   if (!stalled) { $('stage-loading').hidden = true; return; }
   stallTimer = setTimeout(() => { $('stage-loading').hidden = false; }, 500);
 };
-engine.onTime = (t) => { if (state.plan) $('timeline-fill').style.width = `${Math.min(100, (t / state.plan.duration) * 100)}%`; };
+engine.onTime = (t) => {
+  if (!state.plan) return;
+  $('timeline-fill').style.width = `${Math.min(100, (t / state.plan.duration) * 100)}%`;
+  if (!document.querySelector('[data-panel="shots"]').hidden) markShot(t);
+};
 
 // Drag the text to move it; a tap (no drag) plays/pauses.
 (() => {
@@ -1245,9 +1487,11 @@ let wakeLock = null;
 // The frame-exact exporter (and its muxer) loads on first use; the editor warms it up early.
 let exporterModule = null;
 const loadExporter = () => (exporterModule ??= import('./exporter.js').catch((error) => { exporterModule = null; throw error; }));
-const EXACT_KEY = 'stylr.exactExport'; // 'off' after an exact export failed on this phone
-const SLOW60_KEY = 'stylr.exact60'; // 'slow' when this phone couldn't render 60 fps in time
-const bitrateFor = (width, fps) => (width === 720 ? 6_000_000 : fps === 60 ? 16_000_000 : 12_000_000);
+// Earlier versions turned the exact export off for good after one failure (it then ran in real
+// time and could fall behind on slower phones). It no longer can fall behind: forget that.
+try { localStorage.removeItem('stylr.exactExport'); localStorage.removeItem('stylr.exact60'); } catch {}
+// Generous bitrates: TikTok and Instagram compress again, so they get a clean master.
+const bitrateFor = (width, fps) => (width === 720 ? 8_000_000 : fps === 60 ? 24_000_000 : 16_000_000);
 const exportSpec = () => {
   const width = state.quality === '720' ? 720 : 1080;
   const fps = state.quality === '1080-60' ? 60 : 30;
@@ -1262,7 +1506,7 @@ async function exportVideo() {
   exportCancelled = false;
   // The phone's full power goes to the video: the AI beat check stops (after the window it's on).
   const beatsPaused = neuralModule?.then((m) => m.pauseBeats(true)).catch(() => {});
-  const aiWasRunning = Boolean(aiJob);
+  momentsModule?.then((m) => m.pauseMoments(true)).catch(() => {});
   engine.stop();
   $('export-sheet').hidden = false;
   $('export-progress').hidden = false;
@@ -1289,44 +1533,26 @@ async function exportVideo() {
       $('export-pct').textContent = `${pct}%`;
     };
     let blob = null;
-    // 1. Frame-exact export where the phone supports it: cuts land exactly on the beat.
+    // 1. Frame-exact export where the phone supports it: every frame from its exact frame of
+    // footage (smooth motion whatever the phone's speed), cuts exactly on the beat.
     let exact = null;
-    if (localStorage.getItem(EXACT_KEY) !== 'off') {
-      try {
-        const mod = await loadExporter();
-        const codecs = await mod.exactSupport({ width: spec.width, height: Math.round((spec.width * 16) / 9), bitrate: spec.bitrate, audio: Boolean(song) });
-        if (codecs) exact = { mod, codecs };
-      } catch (error) { console.warn('exact export unavailable', error); }
-    }
-    let fpsNote = '';
+    try {
+      const mod = await loadExporter();
+      const codecs = await mod.exactSupport({ width: spec.width, height: Math.round((spec.width * 16) / 9), bitrate: spec.bitrate, audio: Boolean(song) });
+      if (codecs) exact = { mod, codecs };
+    } catch (error) { console.warn('exact export unavailable', error); }
     if (exact) {
-      let fps = spec.fps;
-      if (fps === 60 && localStorage.getItem(SLOW60_KEY) === 'slow') fps = 30;
-      for (;;) {
+      if (exportCancelled) throw new Error('Export cancelled.');
+      $('export-title').textContent = 'Rendering your edit…';
+      onProgress(0);
+      try {
+        blob = await exact.mod.exportExact(engine, { fps: spec.fps, bitrate: spec.bitrate, codecs: exact.codecs, song, clips: state.clips, onProgress });
+      } catch (error) {
         if (exportCancelled) throw new Error('Export cancelled.');
-        $('export-title').textContent = 'Rendering your edit…';
-        onProgress(0);
-        await engine.showStill(0);
-        try {
-          blob = await exact.mod.exportExact(engine, { fps, bitrate: bitrateFor(spec.width, fps), codecs: exact.codecs, song, onProgress });
-          break;
-        } catch (error) {
-          if (exportCancelled || document.hidden) throw error;
-          engine.setResolution(spec.width);
-          if (error.slow && fps === 60) {
-            // Too much for this phone at 60 fps: render it at 30 instead (and from now on).
-            try { localStorage.setItem(SLOW60_KEY, 'slow'); } catch {}
-            fps = 30;
-            continue;
-          }
-          // Something on this phone didn't work: use the screen recorder now and from now on
-          // (but only now if it may just have been slowed by the AI beat check).
-          console.warn('exact export failed, using the recorder', error);
-          if (!(error.slow && aiWasRunning)) try { localStorage.setItem(EXACT_KEY, 'off'); } catch {}
-          break;
-        }
+        // Something on this phone didn't work: use the screen recorder for this video.
+        console.warn('exact export failed, using the recorder', error);
+        engine.setResolution(spec.width);
       }
-      if (blob && fps !== spec.fps) fpsNote = 'This phone can’t render 60 fps in time, so this video is 30 fps.';
     }
     // 2. Otherwise record the screen in real time (measuring this phone's recording delay once).
     if (!blob) {
@@ -1357,7 +1583,6 @@ async function exportVideo() {
     const silent = state.exportAudio === 'none' && state.sound;
     $('silent-tip').hidden = !silent;
     if (silent) $('silent-tip').innerHTML = `This video has no sound. In TikTok or Reels, tap <b>Add sound</b>, pick <b>${escapeHtml(state.sound.name)}</b>${state.sound.artist ? ` by ${escapeHtml(state.sound.artist)}` : ''}, and slide it so a beat hits right at the start.`;
-    if (fpsNote) toast(fpsNote);
     loadCaptions();
   } catch (error) {
     $('export-progress').hidden = true;
@@ -1371,6 +1596,8 @@ async function exportVideo() {
     engine.setResolution(PREVIEW_WIDTH); // resizing clears the canvas: paint the still again
     engine.showStill(0);
     neuralModule?.then((m) => m.pauseBeats(false)).catch(() => {});
+    momentsModule?.then((m) => m.pauseMoments(false)).catch(() => {});
+    if (momentsAfterExport) { momentsAfterExport = false; momentsDone(); }
     const later = aiAfterExport;
     aiAfterExport = null;
     later?.();
@@ -1442,7 +1669,7 @@ function resetEdit() {
   for (const clip of state.clips) disposeClip(clip);
   Object.assign(state, {
     clips: [], sound: null, quote: null, plan: null, overlay: null, musicStart: null, visitedEditor: false,
-    seed: newSeed(), seedHistory: [], aiQuotes: [], exportFile: null, captions: null,
+    seed: newSeed(), seedHistory: [], aiQuotes: [], exportFile: null, captions: null, shots: {},
   });
   selectedClip = null;
 }
@@ -1507,7 +1734,7 @@ $('guides').addEventListener('change', (e) => engine.setOptions({ showGuides: e.
 $('retune-sync').addEventListener('click', () => {
   measuredLead = null;
   engine.exportLead = 1 / 60;
-  try { localStorage.removeItem(SYNC_KEY); localStorage.removeItem(EXACT_KEY); localStorage.removeItem(SLOW60_KEY); } catch {}
+  try { localStorage.removeItem(SYNC_KEY); } catch {}
   toast('Beat sync will be measured again on your next export.');
 });
 

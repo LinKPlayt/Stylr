@@ -174,6 +174,7 @@
         <div class="controls">
           <div class="tabs" role="tablist">
             <button class="tab on" data-tab="cuts">Cuts</button>
+            <button class="tab" data-tab="shots">Shots</button>
             <button class="tab" data-tab="text">Text</button>
             <button class="tab" data-tab="sound">Sound</button>
             <button class="tab" data-tab="more">More</button>
@@ -198,6 +199,11 @@
               <label><span>Filter</span><select data-setting="look"></select></label>
               <label><span>Clip order</span><select data-setting="order"></select></label>
             </div>
+          </div>
+
+          <div class="panel" data-panel="shots" hidden>
+            <p class="hint">stylr picks the best moments of your clips. Tap a shot to choose its clip and part yourself.</p>
+            <div class="shots" id="shots" role="list" aria-label="Shots"></div>
           </div>
 
           <div class="panel" data-panel="text" hidden>
@@ -247,7 +253,7 @@
           <h3 id="export-title">Rendering your edit…</h3>
           <div class="bar"><div class="bar-fill" id="export-bar"></div></div>
           <p class="muted" id="export-pct">0%</p>
-          <p class="muted small-print">Keep stylr open on screen until it finishes. It records in real time, so a 15s edit takes about 15s.</p>
+          <p class="muted small-print">Keep stylr open on screen until it finishes. Every frame is made from your original footage, so it can take a little longer than the edit itself.</p>
           <button class="link" id="export-cancel">Cancel</button>
         </div>
         <div id="export-done" hidden>
@@ -290,6 +296,24 @@
           <button class="secondary" id="trim-reset">Use all of it</button>
         </div>
         <button class="primary" id="trim-done">Done</button>
+      </div>
+    </div>
+
+    <div class="sheet-backdrop" id="shot-sheet" hidden>
+      <div class="sheet trim shot-sheet">
+        <h3 id="shot-title">Shot</h3>
+        <div class="trim-stage" id="shot-stage"></div>
+        <div class="shot-clips" id="shot-clips" role="radiogroup" aria-label="Clip for this shot"></div>
+        <label class="trim-row" id="shot-part-row"><span>Part of the clip <b id="shot-part-label">0:00.0</b></span>
+          <canvas class="shot-heat" id="shot-heat" width="320" height="10" aria-hidden="true"></canvas>
+          <input type="range" id="shot-part" min="0" step="0.05" aria-label="Part of the clip">
+        </label>
+        <p class="muted small-print" id="shot-info"></p>
+        <div class="row">
+          <button class="secondary" id="shot-auto">✨ Let stylr pick</button>
+          <button class="primary" id="shot-done">Use this</button>
+        </div>
+        <button class="link" id="shot-cancel">Cancel</button>
       </div>
     </div>
 
